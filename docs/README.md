@@ -8,6 +8,7 @@
 
 | 문서 | 내용 |
 | --- | --- |
+| [PROJECT_PLAN.md](PROJECT_PLAN.md) | 다음 작업자를 위한 제품 방향, 구현 순서, 인수인계 |
 | [CASE_CANDIDATES.md](CASE_CANDIDATES.md) | 공식 원문이 충분한 종결 사건 후보와 사용 여부 |
 | [DATA_SOURCES.md](DATA_SOURCES.md) | FBI, DOJ, 법원, NARA, NIJ 자료원과 수집 순서 |
 | [LEGAL_AND_ETHICS.md](LEGAL_AND_ETHICS.md) | 가명 처리, 고지 문구, 명예훼손, 프라이버시, 저작권 기준 |

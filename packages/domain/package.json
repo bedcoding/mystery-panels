@@ -1,0 +1,34 @@
+{
+  "name": "@mystery-panels/domain",
+  "version": "0.1.0",
+  "private": true,
+  "description": "UI와 언어 모델에 독립적인 추리게임 Case V2 규칙 엔진",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./sample-case": {
+      "types": "./dist/src/sample-case.d.ts",
+      "import": "./dist/src/sample-case.js"
+    },
+    "./case-library": {
+      "types": "./dist/src/case-library.d.ts",
+      "import": "./dist/src/case-library.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/core.test.js",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

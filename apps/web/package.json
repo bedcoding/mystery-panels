@@ -1,0 +1,30 @@
+{
+  "name": "@mystery-panels/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "결정론적 사건 엔진 기반의 한국어 추리게임 플레이어",
+  "type": "module",
+  "scripts": {
+    "predev": "npm run build -w @mystery-panels/domain",
+    "dev": "next dev --webpack --port 3300",
+    "prebuild": "npm run build -w @mystery-panels/domain",
+    "build": "next build --webpack",
+    "typecheck": "npm run build -w @mystery-panels/domain && tsc --noEmit",
+    "start": "next start --port 3300"
+  },
+  "dependencies": {
+    "@mystery-panels/domain": "0.1.0",
+    "next": "^16.3.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20.12"
+  }
+}

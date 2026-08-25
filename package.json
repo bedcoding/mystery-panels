@@ -1,0 +1,20 @@
+{
+  "name": "mystery-panels",
+  "version": "0.1.0",
+  "private": true,
+  "description": "증거 수집, 심문, 모순 제시로 사건을 해결하는 웹툰형 인터랙티브 추리게임",
+  "workspaces": [
+    "apps/web",
+    "packages/domain"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @mystery-panels/web",
+    "build": "npm run build -w @mystery-panels/web",
+    "typecheck": "npm run typecheck -w @mystery-panels/web",
+    "test": "npm test -w @mystery-panels/domain",
+    "check": "npm run check -w @mystery-panels/domain && npm run typecheck -w @mystery-panels/web"
+  },
+  "engines": {
+    "node": ">=20.12"
+  }
+}

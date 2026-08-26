@@ -90,7 +90,7 @@ function stateProgressKey(state: InvestigationState): string {
  * deterministic, non-AI walkthrough: the fixture must remain solvable through
  * the same public commands available to a player.
  */
-function playEverything(compiled: CompiledCase): InvestigationState {
+function exhaustReachableCommands(compiled: CompiledCase): InvestigationState {
   let state = createInitialState(compiled);
   let commandSequence = 0;
   const nextCommandId = (prefix: string): string =>
@@ -197,7 +197,7 @@ function playEverything(compiled: CompiledCase): InvestigationState {
 }
 
 describe("mystery panels domain core", () => {
-  test("the first bulk-authored season contains 12 compilable, completely solvable cases", () => {
+  test("the 12 generated drafts compile, expose authored proof, and score their expected answers", () => {
     equal(caseLibrary.length, 12);
 
     for (const entry of caseLibrary) {
@@ -211,7 +211,7 @@ describe("mystery panels domain core", () => {
       }
 
       const compiled = compilation.value;
-      let state = playEverything(compiled);
+      let state = exhaustReachableCommands(compiled);
       const supportRefs: SupportRef[] = compiled.definition.adjudication.proofGroups.flatMap(
         (group) => [...group.allOf, ...group.anyOf.slice(0, 1)],
       );
@@ -436,6 +436,167 @@ describe("mystery panels domain core", () => {
     deepStrictEqual(replayed, state);
   });
 
+  test("event replay rejects events recorded for another case", () => {
+    const compiled = compiledFixture();
+    const source = executeOk(compiled, createInitialState(compiled), {
+      type: "VisitLocation",
+      commandId: "cross-case-visit",
+      locationId: "loc_records",
+    });
+    const otherEntry = caseLibrary[0];
+    assertOk(otherEntry);
+    const otherCompilation = compileCase(otherEntry.definition);
+    if (!otherCompilation.ok) fail(JSON.stringify(otherCompilation.issues, null, 2));
+
+    const result = replay(otherCompilation.value, source.events);
+
+    equal(result.ok, false);
+    if (result.ok) fail("another case's events must not replay");
+    equal(result.error.code, "CASE_MISMATCH");
+    equal(result.error.details.eventCaseId, compiled.definition.meta.id);
+    equal(
+      result.error.details.definitionCaseId,
+      otherCompilation.value.definition.meta.id,
+    );
+  });
+
+  test("event replay rejects an event that names an unknown entity", () => {
+    const compiled = compiledFixture();
+    const result = replay(compiled, [
+      {
+        type: "LocationVisited",
+        caseId: compiled.definition.meta.id,
+        caseRevision: compiled.definition.meta.revision,
+        commandId: "unknown-location",
+        locationId: "loc_does_not_exist",
+      },
+    ]);
+
+    equal(result.ok, false);
+    if (result.ok) fail("an unknown replay entity must fail");
+    equal(result.error.code, "UNKNOWN_ENTITY");
+  });
+
+  test("event replay enforces authored lifecycle order", () => {
+    const compiled = compiledFixture();
+    const result = replay(compiled, [
+      {
+        type: "ActionPerformed",
+        caseId: compiled.definition.meta.id,
+        caseRevision: compiled.definition.meta.revision,
+        commandId: "action-before-visit",
+        actionId: "act_scene_report",
+      },
+    ]);
+
+    equal(result.ok, false);
+    if (result.ok) fail("an action before its location visit must fail replay");
+    equal(result.error.code, "INVALID_LIFECYCLE");
+  });
+
+  test("event replay rejects a standalone AccusationEvaluated event", () => {
+    const compiled = compiledFixture();
+    const result = replay(compiled, [
+      {
+        type: "AccusationEvaluated",
+        caseId: compiled.definition.meta.id,
+        caseRevision: compiled.definition.meta.revision,
+        commandId: "standalone-evaluation",
+        result: {
+          score: 999,
+          maxScore: 100,
+          tier: "solved-complete",
+          solved: true,
+          correctSlots: {
+            suspect: true,
+            method: true,
+            time: true,
+            motive: true,
+          },
+          satisfiedProofGroupIds: [],
+          missingRequiredProofGroupIds: [],
+        },
+      },
+    ]);
+
+    equal(result.ok, false);
+    if (result.ok) fail("an evaluation without its submitted command must fail");
+    equal(result.error.code, "INVALID_EVENT_STREAM");
+  });
+
+  test("event replay rejects a malformed submitted accusation without throwing", () => {
+    const compiled = compiledFixture();
+    const malformed = {
+      type: "AccusationSubmitted",
+      caseId: compiled.definition.meta.id,
+      caseRevision: compiled.definition.meta.revision,
+      commandId: "malformed-submission",
+      submission: null,
+    } as unknown as DomainEvent;
+
+    const result = replay(compiled, [malformed]);
+
+    equal(result.ok, false);
+    if (result.ok) fail("a malformed submitted accusation must fail replay");
+    equal(result.error.code, "INVALID_EVENT_STREAM");
+  });
+
+  test("event replay rejects an unknown FindingLearned event", () => {
+    const compiled = compiledFixture();
+    let state = createInitialState(compiled);
+    state = executeOk(compiled, state, {
+      type: "VisitLocation",
+      commandId: "unknown-finding-visit",
+      locationId: "loc_records",
+    }).state;
+    state = executeOk(compiled, state, {
+      type: "PerformAction",
+      commandId: "unknown-finding-action",
+      actionId: "act_scene_report",
+    }).state;
+    const events = structuredClone(state.events);
+    events.push({
+      type: "FindingLearned",
+      caseId: compiled.definition.meta.id,
+      caseRevision: compiled.definition.meta.revision,
+      commandId: "unknown-finding-action",
+      findingId: "finding_does_not_exist",
+    });
+
+    const result = replay(compiled, events);
+
+    equal(result.ok, false);
+    if (result.ok) fail("an unauthored derived finding must fail replay");
+    equal(result.error.code, "INVALID_EVENT_STREAM");
+  });
+
+  test("event replay recomputes and rejects a forged accusation result", () => {
+    const compiled = compiledFixture();
+    const execution = executeOk(compiled, createInitialState(compiled), {
+      type: "SubmitAccusation",
+      commandId: "forged-evaluation",
+      submission: {
+        ...compiled.definition.adjudication.expected,
+        supportRefs: [],
+      },
+    });
+    const events = structuredClone(execution.events);
+    const evaluated = events.find(
+      (event) => event.type === "AccusationEvaluated",
+    );
+    assertOk(evaluated?.type === "AccusationEvaluated");
+    evaluated.result.score = 999;
+    evaluated.result.solved = true;
+    evaluated.result.tier = "solved-complete";
+
+    const result = replay(compiled, events);
+
+    equal(result.ok, false);
+    if (result.ok) fail("a forged accusation result must fail replay");
+    equal(result.error.code, "INVALID_EVENT_STREAM");
+    equal(result.error.details.commandId, "forged-evaluation");
+  });
+
   test("interview rules expose only an authored person/topic pairing", () => {
     const compiled = compiledFixture();
     const state = createInitialState(compiled);
@@ -505,9 +666,9 @@ describe("mystery panels domain core", () => {
     deepStrictEqual(result.error.details.reference, proof);
   });
 
-  test("a deterministic complete investigation can solve the correct accusation", () => {
+  test("exhausting reachable commands supplies the authored proof for the expected accusation", () => {
     const compiled = compiledFixture();
-    let state = playEverything(compiled);
+    let state = exhaustReachableCommands(compiled);
     const supportRefs: SupportRef[] = [];
     const seen = new Set<string>();
     const add = (reference: SupportRef): void => {

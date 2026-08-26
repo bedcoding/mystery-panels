@@ -100,8 +100,12 @@ function commandMessage(error: DomainError): string {
   return friendly[error.code] ?? error.message;
 }
 
-function initialAccusation(compiled: CompiledCase, phase: DemoPhase) {
-  if (phase !== "accusation") {
+function initialAccusation(
+  compiled: CompiledCase,
+  phase: DemoPhase,
+  previewMode: boolean,
+) {
+  if (!previewMode || phase !== "accusation") {
     return { suspectId: "", methodId: "", timeId: "", motiveId: "" };
   }
   return { ...compiled.definition.adjudication.expected };
@@ -111,8 +115,9 @@ function initialSupport(
   compiled: CompiledCase,
   state: InvestigationState,
   phase: DemoPhase,
+  previewMode: boolean,
 ): SupportRef[] {
-  if (phase !== "accusation") return [];
+  if (!previewMode || phase !== "accusation") return [];
   const collectedRefs: SupportRef[] = [];
   for (const group of compiled.definition.adjudication.proofGroups) {
     for (const reference of group.allOf) {
@@ -133,24 +138,30 @@ function initialSupport(
 export default function DetectiveRunner({
   initialPhase,
   initialCaseId,
+  previewMode,
 }: {
   initialPhase: DemoPhase;
   initialCaseId?: string | undefined;
+  previewMode: boolean;
 }) {
   const firstCaseId = validCaseId(initialCaseId);
+  const initialPreviewActive = previewMode && firstCaseId === SHOWCASE_CASE_ID;
   const startingPhase: DemoPhase =
-    firstCaseId === SHOWCASE_CASE_ID ? initialPhase : "briefing";
+    initialPreviewActive ? initialPhase : "briefing";
   const [activeCaseId, setActiveCaseId] = useState(firstCaseId);
   const compiledCase = useMemo(() => resolveCase(activeCaseId), [activeCaseId]);
   const definition = compiledCase.definition;
   const isShowcase = activeCaseId === SHOWCASE_CASE_ID;
+  const previewActive = previewMode && isShowcase;
   const activeLibraryEntry = caseLibrary.find((entry) => entry.id === activeCaseId);
   const episodeNumber = isShowcase
     ? "017"
     : String(activeLibraryEntry?.episode ?? 1).padStart(3, "0");
   const [view, setView] = useState<DemoPhase>(startingPhase);
   const [state, setState] = useState<InvestigationState>(() =>
-    isShowcase ? buildDemoState(startingPhase) : createInitialState(compiledCase),
+    initialPreviewActive
+      ? buildDemoState(startingPhase)
+      : createInitialState(compiledCase),
   );
   const [selectedLocationId, setSelectedLocationId] = useState(
     definition.entryLocationIds[0] ?? "",
@@ -160,13 +171,18 @@ export default function DetectiveRunner({
   );
   const [toast, setToast] = useState<Toast>(null);
   const [accusation, setAccusation] = useState(() =>
-    initialAccusation(compiledCase, startingPhase),
+    initialAccusation(compiledCase, startingPhase, initialPreviewActive),
   );
   const [supportRefs, setSupportRefs] = useState<SupportRef[]>(() => {
-    const initialState = isShowcase
+    const initialState = initialPreviewActive
       ? buildDemoState(startingPhase)
       : createInitialState(compiledCase);
-    return initialSupport(compiledCase, initialState, startingPhase);
+    return initialSupport(
+      compiledCase,
+      initialState,
+      startingPhase,
+      initialPreviewActive,
+    );
   });
   const commandSequence = useRef(0);
 
@@ -223,19 +239,18 @@ export default function DetectiveRunner({
     return state.identifiedContradictionIds.includes(reference.id);
   };
 
-  const jumpToDemo = (phase: DemoPhase) => {
+  const jumpToPreview = (phase: DemoPhase) => {
+    if (!previewActive) return;
     setView(phase);
-    const nextState = isShowcase ? buildDemoState(phase) : state;
-    if (isShowcase) setState(nextState);
+    const nextState = buildDemoState(phase);
+    setState(nextState);
     setToast(null);
     if (phase === "accusation") {
-      setAccusation(initialAccusation(compiledCase, phase));
-      setSupportRefs(initialSupport(compiledCase, nextState, phase));
+      setAccusation(initialAccusation(compiledCase, phase, true));
+      setSupportRefs(initialSupport(compiledCase, nextState, phase, true));
     } else {
-      if (isShowcase) {
-        setAccusation(initialAccusation(compiledCase, phase));
-        setSupportRefs([]);
-      }
+      setAccusation(initialAccusation(compiledCase, phase, true));
+      setSupportRefs([]);
     }
   };
 
@@ -249,7 +264,7 @@ export default function DetectiveRunner({
     setSelectedPersonId(
       nextDefinition.persons.find((person) => person.role === "suspect")?.id ?? "",
     );
-    setAccusation(initialAccusation(nextCompiled, "briefing"));
+    setAccusation(initialAccusation(nextCompiled, "briefing", false));
     setSupportRefs([]);
     setToast({ kind: "info", message: `${nextDefinition.meta.title} 사건 파일을 열었습니다.` });
     commandSequence.current = 0;
@@ -312,7 +327,7 @@ export default function DetectiveRunner({
 
       <div className="episode-cta">
         <div>
-          <span>예상 플레이 30~45분</span>
+          <span>플레이테스트용 프로토타입</span>
           <strong>당신의 선택이 다음 컷을 연다</strong>
         </div>
         <button
@@ -336,7 +351,7 @@ export default function DetectiveRunner({
             <p className="eyebrow">SEASON 01, CASE LIBRARY</p>
             <h2 id="season-library-title">사건은 기다리지 않는다</h2>
           </div>
-          <span><strong>{caseLibrary.length}</strong> CASES, 전편 공개</span>
+          <span><strong>{caseLibrary.length}</strong> CASE DRAFTS, 개발 중</span>
         </header>
         <div className="season-case-grid">
           {caseLibrary.map((entry) => {
@@ -770,7 +785,25 @@ export default function DetectiveRunner({
           </label>
           <i />
         </div>
-        <div className="topbar-actions"><span className="project-badge">INTERACTIVE MYSTERY</span><span className="autosave"><i /> 기록 중</span><div className="demo-switcher" aria-label="장면 미리보기">{views.map((item) => <button key={item.id} type="button" className={view === item.id ? "active" : ""} onClick={() => jumpToDemo(item.id)} title={`${item.label} 장면 불러오기`}>{item.number}</button>)}</div></div>
+        <div className="topbar-actions">
+          <span className="project-badge">{previewActive ? "PREVIEW MODE" : "PROTOTYPE"}</span>
+          <span className="autosave" title="새로고침하면 진행 상태가 초기화됩니다."><i /> 현재 탭에서만 유지</span>
+          {previewActive && (
+            <div className="demo-switcher" aria-label="캡처용 장면 프리뷰">
+              {views.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={view === item.id ? "active" : ""}
+                  onClick={() => jumpToPreview(item.id)}
+                  title={`${item.label} 프리뷰 상태 불러오기`}
+                >
+                  {item.number}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </header>
       <div className="progress-strip"><span style={{ width: `${progress}%` }} /></div>
       <div className="game-body">
@@ -805,7 +838,7 @@ export default function DetectiveRunner({
             <p>{state.accusationResult.solved ? "모든 핵심 연결이 확보되었습니다. 고발 내용과 제출 근거가 사건의 진상을 입증합니다." : "지목과 근거 사이에 아직 설명되지 않은 틈이 있습니다."}</p>
             <div className="score-ring"><strong>{state.accusationResult.score}</strong><span>/ {state.accusationResult.maxScore}</span></div>
             <div className="result-stats"><span>범인 <b>{state.accusationResult.correctSlots.suspect ? "✓" : "×"}</b></span><span>수단 <b>{state.accusationResult.correctSlots.method ? "✓" : "×"}</b></span><span>시각 <b>{state.accusationResult.correctSlots.time ? "✓" : "×"}</b></span><span>동기 <b>{state.accusationResult.correctSlots.motive ? "✓" : "×"}</b></span></div>
-            <button className="button primary" type="button" onClick={() => isShowcase ? jumpToDemo("accusation") : changeCase(activeCaseId)}>{isShowcase ? "보고서 다시 보기" : "사건 다시 시작"}</button>
+            <button className="button primary" type="button" onClick={() => previewActive ? jumpToPreview("accusation") : changeCase(activeCaseId)}>{previewActive ? "보고서 프리뷰로 돌아가기" : "사건 다시 시작"}</button>
           </div>
         </div>
       )}

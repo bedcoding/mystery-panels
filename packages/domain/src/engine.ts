@@ -38,6 +38,17 @@ function supportKey(reference: SupportRef): string {
   return `${reference.kind}:${reference.id}`;
 }
 
+function eventContext(
+  compiled: CompiledCase,
+  commandId: string,
+): Pick<DomainEvent, "caseId" | "caseRevision" | "commandId"> {
+  return {
+    caseId: compiled.definition.meta.id,
+    caseRevision: compiled.definition.meta.revision,
+    commandId,
+  };
+}
+
 function findingSourceMatches(
   source: FindingSource,
   event: DomainEvent,
@@ -70,7 +81,7 @@ function findingsRevealedBy(
     )
     .map((finding) => ({
       type: "FindingLearned" as const,
-      commandId,
+      ...eventContext(compiled, commandId),
       findingId: finding.id,
     }));
 }
@@ -285,7 +296,7 @@ export function decide(
       return ok([
         {
           type: "LocationVisited",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           locationId: command.locationId,
         },
       ]);
@@ -316,7 +327,7 @@ export function decide(
       }
       const primary: DomainEvent = {
         type: "ActionPerformed",
-        commandId: command.commandId,
+        ...eventContext(compiled, command.commandId),
         actionId: action.id,
       };
       const discovered: DomainEvent[] = compiled.definition.evidence
@@ -327,7 +338,7 @@ export function decide(
         )
         .map((evidence) => ({
           type: "EvidenceDiscovered" as const,
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           evidenceId: evidence.id,
         }));
       return ok([
@@ -356,7 +367,7 @@ export function decide(
       }
       const primary: DomainEvent = {
         type: "EvidenceCollected",
-        commandId: command.commandId,
+        ...eventContext(compiled, command.commandId),
         evidenceId: evidence.id,
       };
       return ok([
@@ -390,7 +401,7 @@ export function decide(
       }
       const primary: DomainEvent = {
         type: "AnalysisCompleted",
-        commandId: command.commandId,
+        ...eventContext(compiled, command.commandId),
         analysisId: analysis.id,
       };
       return ok([
@@ -427,7 +438,7 @@ export function decide(
       const events: DomainEvent[] = [
         {
           type: "QuestionAsked",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           personId: command.personId,
           topicId: command.topicId,
           matchedRuleId: rule.id,
@@ -436,7 +447,7 @@ export function decide(
       if (!state.obtainedStatementIds.includes(rule.statementId)) {
         events.push({
           type: "StatementObtained",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           statementId: rule.statementId,
         });
       }
@@ -467,7 +478,7 @@ export function decide(
       return ok([
         {
           type: "ContradictionIdentified",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           contradictionId: contradiction.id,
         },
       ]);
@@ -509,7 +520,7 @@ export function decide(
       const events: DomainEvent[] = [
         {
           type: "PersonConfronted",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           personId: command.personId,
           contradictionId: contradiction.id,
         },
@@ -518,7 +529,7 @@ export function decide(
         if (!state.obtainedStatementIds.includes(statementId)) {
           events.push({
             type: "StatementObtained",
-            commandId: command.commandId,
+            ...eventContext(compiled, command.commandId),
             statementId,
           });
         }
@@ -533,12 +544,12 @@ export function decide(
       return ok([
         {
           type: "AccusationSubmitted",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           submission: command.submission,
         },
         {
           type: "AccusationEvaluated",
-          commandId: command.commandId,
+          ...eventContext(compiled, command.commandId),
           result,
         },
       ]);
@@ -647,19 +658,299 @@ export function execute(
   return ok({ state: nextState, events: decision.value, duplicate: false });
 }
 
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function accusationSubmissionFrom(
+  value: unknown,
+): AccusationSubmission | null {
+  if (value === null || typeof value !== "object") return null;
+  const submission = value as Record<string, unknown>;
+  if (
+    !nonEmptyString(submission.suspectId) ||
+    !nonEmptyString(submission.methodId) ||
+    !nonEmptyString(submission.timeId) ||
+    !nonEmptyString(submission.motiveId) ||
+    !Array.isArray(submission.supportRefs)
+  ) {
+    return null;
+  }
+
+  const supportRefs: SupportRef[] = [];
+  for (const value of submission.supportRefs) {
+    if (value === null || typeof value !== "object") return null;
+    const reference = value as Record<string, unknown>;
+    if (
+      (reference.kind !== "finding" &&
+        reference.kind !== "statement" &&
+        reference.kind !== "contradiction") ||
+      !nonEmptyString(reference.id)
+    ) {
+      return null;
+    }
+    supportRefs.push({ kind: reference.kind, id: reference.id });
+  }
+
+  return {
+    suspectId: submission.suspectId,
+    methodId: submission.methodId,
+    timeId: submission.timeId,
+    motiveId: submission.motiveId,
+    supportRefs,
+  };
+}
+
+function invalidPrimaryEvent(
+  event: DomainEvent,
+  eventIndex: number,
+): Result<InvestigationCommand, DomainError> {
+  return fail(
+    "INVALID_EVENT_STREAM",
+    "명령 이벤트의 payload 형식이 올바르지 않습니다.",
+    { eventIndex, eventType: event.type, commandId: event.commandId },
+  );
+}
+
+function commandFromEvent(
+  event: DomainEvent,
+  eventIndex: number,
+): Result<InvestigationCommand, DomainError> {
+  switch (event.type) {
+    case "LocationVisited": {
+      if (!nonEmptyString(event.locationId)) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "VisitLocation",
+        commandId: event.commandId,
+        locationId: event.locationId,
+      });
+    }
+    case "ActionPerformed": {
+      if (!nonEmptyString(event.actionId)) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "PerformAction",
+        commandId: event.commandId,
+        actionId: event.actionId,
+      });
+    }
+    case "EvidenceCollected": {
+      if (!nonEmptyString(event.evidenceId)) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "CollectEvidence",
+        commandId: event.commandId,
+        evidenceId: event.evidenceId,
+      });
+    }
+    case "AnalysisCompleted": {
+      if (!nonEmptyString(event.analysisId)) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "AnalyzeEvidence",
+        commandId: event.commandId,
+        analysisId: event.analysisId,
+      });
+    }
+    case "QuestionAsked": {
+      if (
+        !nonEmptyString(event.personId) ||
+        !nonEmptyString(event.topicId)
+      ) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "AskQuestion",
+        commandId: event.commandId,
+        personId: event.personId,
+        topicId: event.topicId,
+      });
+    }
+    case "ContradictionIdentified": {
+      if (!nonEmptyString(event.contradictionId)) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "IdentifyContradiction",
+        commandId: event.commandId,
+        contradictionId: event.contradictionId,
+      });
+    }
+    case "PersonConfronted": {
+      if (
+        !nonEmptyString(event.personId) ||
+        !nonEmptyString(event.contradictionId)
+      ) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "ConfrontPerson",
+        commandId: event.commandId,
+        personId: event.personId,
+        contradictionId: event.contradictionId,
+      });
+    }
+    case "AccusationSubmitted": {
+      const submission = accusationSubmissionFrom(event.submission);
+      if (submission === null) {
+        return invalidPrimaryEvent(event, eventIndex);
+      }
+      return ok({
+        type: "SubmitAccusation",
+        commandId: event.commandId,
+        submission,
+      });
+    }
+    case "EvidenceDiscovered":
+    case "FindingLearned":
+    case "StatementObtained":
+    case "AccusationEvaluated":
+      return fail(
+        "INVALID_EVENT_STREAM",
+        "명령의 파생 이벤트로 이벤트 묶음을 시작할 수 없습니다.",
+        { eventIndex, eventType: event.type, commandId: event.commandId },
+      );
+    default:
+      return fail("INVALID_EVENT_STREAM", "알 수 없는 이벤트 타입입니다.", {
+        eventIndex,
+        eventType: (event as { type?: unknown }).type,
+      });
+  }
+}
+
+function structurallyEqual(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (left === null || right === null) return false;
+  if (typeof left !== "object" || typeof right !== "object") return false;
+
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right)) return false;
+    return (
+      left.length === right.length &&
+      left.every((value, index) => structurallyEqual(value, right[index]))
+    );
+  }
+
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftRecord).sort();
+  const rightKeys = Object.keys(rightRecord).sort();
+  return (
+    leftKeys.length === rightKeys.length &&
+    leftKeys.every(
+      (key, index) =>
+        key === rightKeys[index] &&
+        structurallyEqual(leftRecord[key], rightRecord[key]),
+    )
+  );
+}
+
 export function replay(
   compiled: CompiledCase,
   events: readonly DomainEvent[],
 ): Result<InvestigationState, DomainError> {
-  let state = createInitialState(compiled);
-  for (const event of events) {
-    state = evolve(state, event);
+  const expectedCaseId = compiled.definition.meta.id;
+  const expectedCaseRevision = compiled.definition.meta.revision;
+
+  for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
+    const event = events[eventIndex] as DomainEvent | null;
+    if (
+      event === null ||
+      typeof event !== "object" ||
+      typeof event.type !== "string" ||
+      typeof event.commandId !== "string" ||
+      event.commandId.length === 0
+    ) {
+      return fail("INVALID_EVENT_STREAM", "이벤트 기본 형식이 올바르지 않습니다.", {
+        eventIndex,
+      });
+    }
+    if (
+      event.caseId !== expectedCaseId ||
+      event.caseRevision !== expectedCaseRevision
+    ) {
+      return fail(
+        "CASE_MISMATCH",
+        "다른 사건 또는 리비전의 이벤트를 재생할 수 없습니다.",
+        {
+          eventIndex,
+          eventCaseId: event.caseId,
+          eventCaseRevision: event.caseRevision,
+          definitionCaseId: expectedCaseId,
+          definitionRevision: expectedCaseRevision,
+        },
+      );
+    }
   }
-  if (
-    state.caseId !== compiled.definition.meta.id ||
-    state.caseRevision !== compiled.definition.meta.revision
-  ) {
-    return fail("CASE_MISMATCH", "이벤트를 사건 리비전에 재생할 수 없습니다.");
+
+  let state = createInitialState(compiled);
+  let eventIndex = 0;
+  while (eventIndex < events.length) {
+    const firstEvent = events[eventIndex];
+    if (!firstEvent) {
+      return fail("INVALID_EVENT_STREAM", "이벤트를 읽을 수 없습니다.", {
+        eventIndex,
+      });
+    }
+
+    let nextCommandIndex = eventIndex + 1;
+    while (
+      nextCommandIndex < events.length &&
+      events[nextCommandIndex]?.commandId === firstEvent.commandId
+    ) {
+      nextCommandIndex += 1;
+    }
+    const actualEvents = events.slice(eventIndex, nextCommandIndex);
+    const command = commandFromEvent(firstEvent, eventIndex);
+    if (!command.ok) return command;
+
+    const execution = execute(compiled, state, command.value);
+    if (!execution.ok) return execution;
+    if (execution.value.duplicate) {
+      return fail(
+        "INVALID_EVENT_STREAM",
+        "같은 commandId의 이벤트 묶음이 두 번 기록되어 있습니다.",
+        { eventIndex, commandId: firstEvent.commandId },
+      );
+    }
+
+    const expectedEvents = execution.value.events;
+    if (!structurallyEqual(actualEvents, expectedEvents)) {
+      const mismatchOffset = Array.from(
+        { length: Math.max(actualEvents.length, expectedEvents.length) },
+        (_, index) => index,
+      ).find(
+        (index) =>
+          !structurallyEqual(actualEvents[index], expectedEvents[index]),
+      );
+      return fail(
+        "INVALID_EVENT_STREAM",
+        "저장된 이벤트가 명령을 다시 실행한 결과와 일치하지 않습니다.",
+        {
+          eventIndex:
+            mismatchOffset === undefined
+              ? eventIndex
+              : eventIndex + mismatchOffset,
+          commandId: firstEvent.commandId,
+          actualEvent:
+            mismatchOffset === undefined
+              ? undefined
+              : actualEvents[mismatchOffset],
+          expectedEvent:
+            mismatchOffset === undefined
+              ? undefined
+              : expectedEvents[mismatchOffset],
+        },
+      );
+    }
+
+    state = execution.value.state;
+    eventIndex = nextCommandIndex;
   }
   return ok(state);
 }

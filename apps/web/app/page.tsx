@@ -1,13 +1,5 @@
 import DetectiveRunner from "./DetectiveRunner";
-import type { DemoPhase } from "../lib/demo";
-
-const phases = new Set<DemoPhase>([
-  "briefing",
-  "scene",
-  "interview",
-  "board",
-  "accusation",
-]);
+import { resolveDemoPreview } from "../lib/preview";
 
 export default async function DetectivePage({
   searchParams,
@@ -15,8 +7,12 @@ export default async function DetectivePage({
   searchParams: Promise<{ demo?: string; case?: string }>;
 }) {
   const { demo, case: caseId } = await searchParams;
-  const initialPhase: DemoPhase = phases.has(demo as DemoPhase)
-    ? (demo as DemoPhase)
-    : "briefing";
-  return <DetectiveRunner initialPhase={initialPhase} initialCaseId={caseId} />;
+  const preview = resolveDemoPreview(demo, process.env.NODE_ENV);
+  return (
+    <DetectiveRunner
+      initialPhase={preview.phase}
+      initialCaseId={caseId}
+      previewMode={preview.enabled}
+    />
+  );
 }

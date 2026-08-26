@@ -268,6 +268,8 @@ export interface AccusationResult {
 type CommandEvent<T extends string, P extends object = Record<string, never>> = {
   type: T;
   commandId: string;
+  caseId: EntityId;
+  caseRevision: number;
 } & P;
 
 export type DomainEvent =
@@ -312,6 +314,7 @@ export interface InvestigationState {
 export type DomainErrorCode =
   | "CASE_MISMATCH"
   | "CASE_CLOSED"
+  | "INVALID_EVENT_STREAM"
   | "UNKNOWN_ENTITY"
   | "PREREQUISITE_NOT_MET"
   | "INVALID_LIFECYCLE"

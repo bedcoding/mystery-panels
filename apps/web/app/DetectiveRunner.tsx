@@ -9,7 +9,6 @@ import {
   execute,
   type CompiledCase,
   type DomainError,
-  type FactRef,
   type InvestigationCommand,
   type InvestigationState,
   type SupportRef,
@@ -38,6 +37,8 @@ import { PersistenceBlockingState } from "./components/PersistenceBlockingState"
 import { SceneEpisode } from "./components/SceneEpisode";
 import { InterviewEpisode } from "./components/InterviewEpisode";
 import { InvestigationGlyph as Glyph } from "./components/InvestigationGlyph";
+import { BoardEpisode } from "./components/BoardEpisode";
+import { AccusationEpisode } from "./components/AccusationEpisode";
 
 type CommandInput = InvestigationCommand extends infer Command
   ? Command extends { commandId: string }
@@ -372,26 +373,6 @@ export default function DetectiveRunner({
     return Math.round((current / total) * 100);
   }, [definition, state]);
 
-  const factLabel = (reference: FactRef | SupportRef): string => {
-    if (reference.kind === "finding") {
-      return compiledCase.indexes.findings.get(reference.id)?.label ?? reference.id;
-    }
-    if (reference.kind === "statement") {
-      const statement = compiledCase.indexes.statements.get(reference.id);
-      const person = statement
-        ? compiledCase.indexes.persons.get(statement.personId)
-        : undefined;
-      return statement ? `${person?.name ?? "인물"}: “${statement.text}”` : reference.id;
-    }
-    return compiledCase.indexes.contradictions.get(reference.id)?.label ?? reference.id;
-  };
-
-  const supportAcquired = (reference: SupportRef): boolean => {
-    if (reference.kind === "finding") return state.learnedFindingIds.includes(reference.id);
-    if (reference.kind === "statement") return state.obtainedStatementIds.includes(reference.id);
-    return state.identifiedContradictionIds.includes(reference.id);
-  };
-
   const jumpToPreview = (phase: DemoPhase) => {
     if (!previewActive) return;
     setView(phase);
@@ -639,59 +620,24 @@ export default function DetectiveRunner({
   );
 
   const renderBoard = () => (
-    <section>
-      <header className="scene-header">
-        <div><p className="eyebrow">추리 보드, 모순 {state.identifiedContradictionIds.length}/{definition.contradictions.length}</p><h1>진술과 기록을 연결하라</h1><p className="scene-subtitle">양쪽 출처가 모두 확보된 연결만 모순으로 확정할 수 있습니다.</p></div>
-        <div className="scene-actions"><button className="button ghost" type="button" onClick={() => changeView("accusation")}>최종 고발로 →</button></div>
-      </header>
-      <div className="board-summary panel">
-        <div><span>핵심 모순</span><strong>{definition.contradictions.filter((item) => item.materiality === "core" && state.identifiedContradictionIds.includes(item.id)).length}<small>/{definition.contradictions.filter((item) => item.materiality === "core").length}</small></strong></div>
-        <div><span>주변 진술</span><strong>{definition.contradictions.filter((item) => item.materiality === "peripheral" && state.identifiedContradictionIds.includes(item.id)).length}<small>/{definition.contradictions.filter((item) => item.materiality === "peripheral").length}</small></strong></div>
-        <p><i /> 거짓말의 수가 아니라 <b>범행 시간대와의 연결</b>을 보세요.</p>
-      </div>
-      <div className="board-grid">
-        {definition.contradictions.map((contradiction, index) => {
-          const sourcesReady = contradiction.sourceRefs.every((reference) =>
-            reference.kind === "finding"
-              ? state.learnedFindingIds.includes(reference.id)
-              : state.obtainedStatementIds.includes(reference.id),
-          );
-          const identified = state.identifiedContradictionIds.includes(contradiction.id);
-          const confronted = state.confrontations.some((entry) => entry.contradictionId === contradiction.id);
-          return (
-            <article key={contradiction.id} className={`contradiction-card ${contradiction.materiality} ${identified ? "identified" : ""} ${!sourcesReady ? "locked" : ""}`}>
-              <header><span className="contradiction-index">C-{String(index + 1).padStart(2, "0")}</span><span className="materiality">{contradiction.materiality === "core" ? "핵심" : "주변"}</span>{contradiction.overlapsCrimeWindow && <span className="crime-window">범행 시간</span>}</header>
-              <h2>{sourcesReady || identified ? contradiction.label : "미확인 연결"}</h2>
-              <p>{sourcesReady || identified ? contradiction.description : "연결에 필요한 진술 또는 조사 결과가 부족합니다."}</p>
-              <div className="source-list">
-                {contradiction.sourceRefs.map((reference) => {
-                  const acquired = reference.kind === "finding" ? state.learnedFindingIds.includes(reference.id) : state.obtainedStatementIds.includes(reference.id);
-                  return <div key={`${reference.kind}:${reference.id}`} className={acquired ? "acquired" : "missing"}><span>{acquired ? "✓" : "?"}</span><p>{acquired ? factLabel(reference) : "아직 확보하지 못한 출처"}</p></div>;
-                })}
-              </div>
-              <footer>
-                {!identified ? (
-                  <button type="button" className="button primary small" disabled={!sourcesReady} onClick={() => run({ type: "IdentifyContradiction", contradictionId: contradiction.id }, `${contradiction.label} 모순을 확정했습니다.`)}>모순 확정</button>
-                ) : contradiction.confrontation && !confronted ? (
-                  <button type="button" className="button danger small" onClick={() => run({ type: "ConfrontPerson", personId: contradiction.confrontation?.personId ?? "", contradictionId: contradiction.id }, "모순을 제시해 추가 진술을 확보했습니다.")}>당사자 추궁</button>
-                ) : <span className="resolved-mark">{confronted ? "추궁 완료" : "연결 완료"} ✓</span>}
-              </footer>
-            </article>
-          );
-        })}
-      </div>
-    </section>
+    <BoardEpisode
+      compiledCase={compiledCase}
+      state={state}
+      onOpenAccusation={() => changeView("accusation")}
+      onIdentifyContradiction={(contradictionId, contradictionLabel) =>
+        run(
+          { type: "IdentifyContradiction", contradictionId },
+          `${contradictionLabel} 모순을 확정했습니다.`,
+        )
+      }
+      onConfrontPerson={(personId, contradictionId) =>
+        run(
+          { type: "ConfrontPerson", personId, contradictionId },
+          "모순을 제시해 추가 진술을 확보했습니다.",
+        )
+      }
+    />
   );
-
-  const supportCandidates = useMemo<SupportRef[]>(() => {
-    const refs: SupportRef[] = [
-      ...state.identifiedContradictionIds.map((id) => ({ kind: "contradiction" as const, id })),
-      ...state.learnedFindingIds.map((id) => ({ kind: "finding" as const, id })),
-    ];
-    return refs.filter((reference, index) =>
-      refs.findIndex((candidate) => candidate.kind === reference.kind && candidate.id === reference.id) === index,
-    );
-  }, [state.identifiedContradictionIds, state.learnedFindingIds]);
 
   const toggleSupport = (reference: SupportRef) => {
     if (includesSupport(supportRefs, reference)) {
@@ -705,64 +651,28 @@ export default function DetectiveRunner({
     setSupportRefs((current) => [...current, reference]);
   };
 
-  const renderOptions = (
-    label: string,
-    field: "suspectId" | "methodId" | "timeId" | "motiveId",
-    options: Array<{ id: string; label: string }>,
-  ) => (
-    <fieldset className="form-group">
-      <legend>{label}</legend>
-      <div className="option-grid">
-        {options.map((option, index) => (
-          <button type="button" key={option.id} className={`option-card ${accusation[field] === option.id ? "selected" : ""}`} onClick={() => setAccusation((current) => ({ ...current, [field]: option.id }))}>
-            <span>{String.fromCharCode(65 + index)}</span><strong>{option.label}</strong><i>{accusation[field] === option.id ? "✓" : ""}</i>
-          </button>
-        ))}
-      </div>
-    </fieldset>
+  const renderAccusation = () => (
+    <AccusationEpisode
+      compiledCase={compiledCase}
+      state={state}
+      progress={progress}
+      accusation={accusation}
+      supportRefs={supportRefs}
+      onSelectOption={(field, optionId) =>
+        setAccusation((current) => ({ ...current, [field]: optionId }))
+      }
+      onToggleSupport={toggleSupport}
+      onSubmit={() =>
+        run(
+          {
+            type: "SubmitAccusation",
+            submission: { ...accusation, supportRefs },
+          },
+          "고발 보고서를 제출했습니다.",
+        )
+      }
+    />
   );
-
-  const renderAccusation = () => {
-    const suspects = definition.persons.filter((person) => person.role === "suspect").map((person) => ({ id: person.id, label: person.name }));
-    const canSubmit = Boolean(accusation.suspectId && accusation.methodId && accusation.timeId && accusation.motiveId);
-    return (
-      <section>
-        <header className="scene-header accusation-header">
-          <div><p className="eyebrow">FINAL REPORT, 제출 후 수정 불가</p><h1>최종 고발</h1><p className="scene-subtitle">범인, 수단, 시각, 동기를 선택하고 직접 확보한 근거로 논리를 완성하세요.</p></div>
-          <div className="case-readiness"><span>사건 준비도</span><strong>{progress}%</strong><div><i style={{ width: `${progress}%` }} /></div></div>
-        </header>
-        <div className="accusation-layout">
-          <div className="accusation-form panel">
-            {renderOptions("01. 누구를 고발합니까?", "suspectId", suspects)}
-            {renderOptions("02. 범행 수단", "methodId", definition.accusationForm.methods)}
-            {renderOptions("03. 범행 시각", "timeId", definition.accusationForm.times)}
-            {renderOptions("04. 범행 동기", "motiveId", definition.accusationForm.motives)}
-          </div>
-          <aside className="evidence-summary-panel panel">
-            <div className="panel-heading"><div><p className="panel-label">입증 자료</p><h2>근거 선택</h2></div><span>{supportRefs.length}/{definition.accusationForm.maxSupportRefs}</span></div>
-            <p className="proof-help">고발 내용을 직접 뒷받침하는 조사 결과와 모순을 고르세요.</p>
-            <div className="proof-list">
-              {supportCandidates.map((reference) => {
-                const selected = includesSupport(supportRefs, reference);
-                return (
-                  <button type="button" key={`${reference.kind}:${reference.id}`} className={`proof-card ${selected ? "selected" : ""}`} disabled={!supportAcquired(reference)} onClick={() => toggleSupport(reference)}>
-                    <span>{reference.kind === "contradiction" ? "모순" : "결과"}</span><p>{factLabel(reference)}</p><i>{selected ? "✓" : "+"}</i>
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="button danger submit-accusation"
-              disabled={!canSubmit || state.status !== "investigating"}
-              onClick={() => run({ type: "SubmitAccusation", submission: { ...accusation, supportRefs } }, "고발 보고서를 제출했습니다.")}
-            >고발 보고서 제출 <span>→</span></button>
-            <small className="terminal-warning">제출하면 사건이 종결되며 답안을 수정할 수 없습니다.</small>
-          </aside>
-        </div>
-      </section>
-    );
-  };
 
   return (
     <main className="game-shell">

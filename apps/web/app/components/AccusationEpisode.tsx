@@ -7,6 +7,11 @@ import type {
   InvestigationState,
   SupportRef,
 } from "@mystery-panels/domain";
+import {
+  buildSupportCandidates,
+  includesSupport,
+  isSupportAcquired,
+} from "../../lib/investigation-view-model";
 import { investigationFactLabel } from "./investigation-fact-label";
 
 export type AccusationDraft = Omit<AccusationSubmission, "supportRefs">;
@@ -23,16 +28,6 @@ export interface AccusationEpisodeProps {
   onSubmit: () => void;
 }
 
-function includesSupport(
-  references: SupportRef[],
-  candidate: SupportRef,
-): boolean {
-  return references.some(
-    (reference) =>
-      reference.kind === candidate.kind && reference.id === candidate.id,
-  );
-}
-
 export function AccusationEpisode({
   compiledCase,
   state,
@@ -47,38 +42,13 @@ export function AccusationEpisode({
   const suspects = definition.persons
     .filter((person) => person.role === "suspect")
     .map((person) => ({ id: person.id, label: person.name }));
-  const supportCandidates: SupportRef[] = [
-    ...state.identifiedContradictionIds.map((id) => ({
-      kind: "contradiction" as const,
-      id,
-    })),
-    ...state.learnedFindingIds.map((id) => ({
-      kind: "finding" as const,
-      id,
-    })),
-  ].filter(
-    (reference, index, references) =>
-      references.findIndex(
-        (candidate) =>
-          candidate.kind === reference.kind && candidate.id === reference.id,
-      ) === index,
-  );
+  const supportCandidates = buildSupportCandidates(state);
   const canSubmit = Boolean(
     accusation.suspectId &&
       accusation.methodId &&
       accusation.timeId &&
       accusation.motiveId,
   );
-
-  const supportAcquired = (reference: SupportRef): boolean => {
-    if (reference.kind === "finding") {
-      return state.learnedFindingIds.includes(reference.id);
-    }
-    if (reference.kind === "statement") {
-      return state.obtainedStatementIds.includes(reference.id);
-    }
-    return state.identifiedContradictionIds.includes(reference.id);
-  };
 
   const renderOptions = (
     label: string,
@@ -163,7 +133,7 @@ export function AccusationEpisode({
                   type="button"
                   key={`${reference.kind}:${reference.id}`}
                   className={`proof-card ${selected ? "selected" : ""}`}
-                  disabled={!supportAcquired(reference)}
+                  disabled={!isSupportAcquired(state, reference)}
                   onClick={() => onToggleSupport(reference)}
                 >
                   <span>

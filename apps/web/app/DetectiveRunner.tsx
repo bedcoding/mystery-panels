@@ -28,6 +28,11 @@ import {
   transitionGameRoute,
   type GameRoute,
 } from "../lib/game-navigation";
+import {
+  calculateInvestigationProgress,
+  includesSupport,
+  toggleSupportSelection,
+} from "../lib/investigation-view-model";
 import { BriefingEpisode } from "./components/BriefingEpisode";
 import {
   CaseResultDialog,
@@ -76,12 +81,6 @@ const views: Array<{
   { id: "board", number: "04", label: "추리 보드", description: "모순 연결" },
   { id: "accusation", number: "05", label: "최종 고발", description: "사건 종결" },
 ];
-
-function includesSupport(references: SupportRef[], candidate: SupportRef): boolean {
-  return references.some(
-    (reference) => reference.kind === candidate.kind && reference.id === candidate.id,
-  );
-}
 
 function commandMessage(error: DomainError): string {
   const friendly: Partial<Record<DomainError["code"], string>> = {
@@ -361,16 +360,7 @@ export default function DetectiveRunner({
   }, [dismissResultDialog, resultDialogOpen]);
 
   const progress = useMemo(() => {
-    const parts: Array<readonly [number, number]> = [
-      [state.performedActionIds.length, definition.actions.length],
-      [state.collectedEvidenceIds.length, definition.evidence.length],
-      [state.completedAnalysisIds.length, definition.analyses.length],
-      [state.obtainedStatementIds.length, definition.statements.length],
-      [state.identifiedContradictionIds.length, definition.contradictions.length],
-    ];
-    const current = parts.reduce((sum, [value]) => sum + value, 0);
-    const total = parts.reduce((sum, [, value]) => sum + value, 0);
-    return Math.round((current / total) * 100);
+    return calculateInvestigationProgress(definition, state);
   }, [definition, state]);
 
   const jumpToPreview = (phase: DemoPhase) => {
@@ -640,15 +630,16 @@ export default function DetectiveRunner({
   );
 
   const toggleSupport = (reference: SupportRef) => {
-    if (includesSupport(supportRefs, reference)) {
-      setSupportRefs((current) => current.filter((item) => item.kind !== reference.kind || item.id !== reference.id));
-      return;
-    }
-    if (supportRefs.length >= definition.accusationForm.maxSupportRefs) {
+    const result = toggleSupportSelection(
+      supportRefs,
+      reference,
+      definition.accusationForm.maxSupportRefs,
+    );
+    if (result.limitReached) {
       setToast({ kind: "error", message: `근거는 최대 ${definition.accusationForm.maxSupportRefs}개까지 제출할 수 있습니다.` });
       return;
     }
-    setSupportRefs((current) => [...current, reference]);
+    setSupportRefs(result.refs);
   };
 
   const renderAccusation = () => (

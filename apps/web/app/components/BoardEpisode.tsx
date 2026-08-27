@@ -4,6 +4,7 @@ import type {
   CompiledCase,
   InvestigationState,
 } from "@mystery-panels/domain";
+import { buildContradictionViewModels } from "../../lib/investigation-view-model";
 import { investigationFactLabel } from "./investigation-fact-label";
 
 export interface BoardEpisodeProps {
@@ -31,6 +32,7 @@ export function BoardEpisode({
   const peripheralContradictions = definition.contradictions.filter(
     (item) => item.materiality === "peripheral",
   );
+  const contradictionModels = buildContradictionViewModels(compiledCase, state);
 
   return (
     <section>
@@ -83,18 +85,14 @@ export function BoardEpisode({
         </p>
       </div>
       <div className="board-grid">
-        {definition.contradictions.map((contradiction, index) => {
-          const sourcesReady = contradiction.sourceRefs.every((reference) =>
-            reference.kind === "finding"
-              ? state.learnedFindingIds.includes(reference.id)
-              : state.obtainedStatementIds.includes(reference.id),
-          );
-          const identified = state.identifiedContradictionIds.includes(
-            contradiction.id,
-          );
-          const confronted = state.confrontations.some(
-            (entry) => entry.contradictionId === contradiction.id,
-          );
+        {contradictionModels.map((model, index) => {
+          const {
+            contradiction,
+            sources,
+            sourcesReady,
+            identified,
+            confronted,
+          } = model;
           return (
             <article
               key={contradiction.id}
@@ -122,11 +120,7 @@ export function BoardEpisode({
                   : "연결에 필요한 진술 또는 조사 결과가 부족합니다."}
               </p>
               <div className="source-list">
-                {contradiction.sourceRefs.map((reference) => {
-                  const acquired =
-                    reference.kind === "finding"
-                      ? state.learnedFindingIds.includes(reference.id)
-                      : state.obtainedStatementIds.includes(reference.id);
+                {sources.map(({ reference, acquired }) => {
                   return (
                     <div
                       key={`${reference.kind}:${reference.id}`}

@@ -2,10 +2,10 @@
 
 import Image from "next/image";
 import {
-  conditionMet,
   type CompiledCase,
   type InvestigationState,
 } from "@mystery-panels/domain";
+import { buildInterviewTopicViewModels } from "../../lib/investigation-view-model";
 import { InvestigationGlyph } from "./InvestigationGlyph";
 
 export interface InterviewEpisodeProps {
@@ -32,12 +32,10 @@ export function InterviewEpisode({
   const definition = compiledCase.definition;
   const selectedPerson = compiledCase.indexes.persons.get(selectedPersonId);
   const suspects = definition.persons.filter((person) => person.role === "suspect");
-  const topicIds = Array.from(
-    new Set(
-      definition.interviewRules
-        .filter((rule) => rule.personId === selectedPersonId)
-        .map((rule) => rule.topicId),
-    ),
+  const topics = buildInterviewTopicViewModels(
+    compiledCase,
+    state,
+    selectedPersonId,
   );
   const statements = state.obtainedStatementIds
     .map((id) => compiledCase.indexes.statements.get(id))
@@ -158,49 +156,38 @@ export function InterviewEpisode({
                 <p className="panel-label">질문 카드</p>
                 <h3>확인할 주제</h3>
               </div>
-              <span>{topicIds.length}개</span>
+              <span>{topics.length}개</span>
             </div>
             <div className="topic-grid">
-              {topicIds.map((topicId) => {
-                const topic = compiledCase.indexes.topics.get(topicId);
-                const rules = definition.interviewRules.filter(
-                  (rule) =>
-                    rule.personId === selectedPersonId && rule.topicId === topicId,
-                );
-                const obtainedTopic = rules.some((rule) =>
-                  state.obtainedStatementIds.includes(rule.statementId),
-                );
-                const matchedRule = [...rules]
-                  .filter((rule) => conditionMet(state, rule.requires))
-                  .sort((left, right) => right.priority - left.priority)[0];
-                const hasNewResponse =
-                  obtainedTopic &&
-                  Boolean(
-                    matchedRule &&
-                      !state.obtainedStatementIds.includes(matchedRule.statementId),
-                  );
-                const topicLabel = topic?.label ?? topicId;
-                const successMessage = hasNewResponse
-                  ? `${topic?.label ?? "질문"}: 진술이 바뀌었습니다.`
-                  : obtainedTopic
-                    ? "진술을 다시 확인했습니다."
-                    : `${topic?.label ?? "질문"}에 관한 진술을 확보했습니다.`;
+              {topics.map((topic) => {
                 return (
                   <button
                     type="button"
-                    key={topicId}
-                    className={hasNewResponse ? "reask-ready" : obtainedTopic ? "asked" : ""}
+                    key={topic.topicId}
+                    className={
+                      topic.hasNewResponse
+                        ? "reask-ready"
+                        : topic.obtained
+                          ? "asked"
+                          : ""
+                    }
                     title={
-                      hasNewResponse
+                      topic.hasNewResponse
                         ? "새 증거를 바탕으로 다시 물을 수 있습니다."
                         : undefined
                     }
                     onClick={() =>
-                      onAskQuestion(selectedPersonId, topicId, successMessage)
+                      onAskQuestion(
+                        selectedPersonId,
+                        topic.topicId,
+                        topic.successMessage,
+                      )
                     }
                   >
-                    <span>{hasNewResponse ? "!" : obtainedTopic ? "✓" : "+"}</span>
-                    {topicLabel}
+                    <span>
+                      {topic.hasNewResponse ? "!" : topic.obtained ? "✓" : "+"}
+                    </span>
+                    {topic.label}
                   </button>
                 );
               })}

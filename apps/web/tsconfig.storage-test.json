@@ -13,6 +13,7 @@
   "include": [
     "lib/game-navigation.ts",
     "lib/investigation-storage.ts",
+    "lib/investigation-view-model.ts",
     "lib/preview.ts"
   ],
   "exclude": [

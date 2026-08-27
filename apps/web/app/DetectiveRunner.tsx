@@ -24,6 +24,18 @@ import {
   useInvestigationPersistence,
   type PersistenceStatus,
 } from "../lib/use-investigation-persistence";
+import {
+  buildGameHref,
+  resolveGameRoute,
+  transitionGameRoute,
+  type GameRoute,
+} from "../lib/game-navigation";
+import { BriefingEpisode } from "./components/BriefingEpisode";
+import {
+  CaseResultDialog,
+  ResetConfirmationDialog,
+} from "./components/CaseDialogs";
+import { PersistenceBlockingState } from "./components/PersistenceBlockingState";
 
 type CommandInput = InvestigationCommand extends infer Command
   ? Command extends { commandId: string }
@@ -34,6 +46,7 @@ type CommandInput = InvestigationCommand extends infer Command
 type Toast = { kind: "info" | "error" | "success"; message: string } | null;
 
 const SHOWCASE_CASE_ID = "closed_archive";
+const KNOWN_CASE_IDS = caseLibrary.map((entry) => entry.id);
 
 function resolveCase(caseId: string): CompiledCase {
   if (caseId === SHOWCASE_CASE_ID) return compiledDemoCase;
@@ -46,11 +59,6 @@ function resolveCase(caseId: string): CompiledCase {
       .map((issue) => `${issue.code} ${issue.path}: ${issue.message}`)
       .join("\n")}`,
   );
-}
-
-function validCaseId(caseId: string | undefined): string {
-  if (caseId && caseLibrary.some((entry) => entry.id === caseId)) return caseId;
-  return SHOWCASE_CASE_ID;
 }
 
 const views: Array<{
@@ -187,14 +195,20 @@ export default function DetectiveRunner({
   initialCaseId?: string | undefined;
   previewMode: boolean;
 }) {
-  const firstCaseId = validCaseId(initialCaseId);
+  const initialRoute = resolveGameRoute({
+    requestedCaseId: initialCaseId,
+    requestedView: initialPhase,
+    knownCaseIds: KNOWN_CASE_IDS,
+    fallbackCaseId: SHOWCASE_CASE_ID,
+  });
+  const firstCaseId = initialRoute.caseId;
   const initialPreviewActive = previewMode && firstCaseId === SHOWCASE_CASE_ID;
   const startingPhase: DemoPhase =
     previewMode
       ? initialPreviewActive
         ? initialPhase
         : "briefing"
-      : initialPhase;
+      : initialRoute.view;
   const [activeCaseId, setActiveCaseId] = useState(firstCaseId);
   const compiledCase = useMemo(() => resolveCase(activeCaseId), [activeCaseId]);
   const definition = compiledCase.definition;
@@ -232,8 +246,21 @@ export default function DetectiveRunner({
     );
   });
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resultDialogDismissed, setResultDialogDismissed] = useState(false);
   const resetTriggerRef = useRef<HTMLButtonElement | null>(null);
   const topResetButtonRef = useRef<HTMLButtonElement | null>(null);
+  const casePickerRef = useRef<HTMLSelectElement | null>(null);
+
+  const dismissResultDialog = useCallback(() => {
+    setResultDialogDismissed(true);
+    window.requestAnimationFrame(() => {
+      if (topResetButtonRef.current?.isConnected) {
+        topResetButtonRef.current.focus();
+        return;
+      }
+      casePickerRef.current?.focus();
+    });
+  }, []);
 
   const applyInvestigationState = useCallback(
     (restoredState: InvestigationState) => {
@@ -254,6 +281,7 @@ export default function DetectiveRunner({
             }))
           : [],
       );
+      setResultDialogDismissed(false);
     },
     [definition],
   );
@@ -267,6 +295,14 @@ export default function DetectiveRunner({
   });
   const persistenceStatus = persistence.status;
   const persistenceError = persistence.error;
+  const resultDialogOpen = Boolean(
+    state.accusationResult &&
+      !resultDialogDismissed &&
+      !resetDialogOpen &&
+      persistenceStatus !== "restoring" &&
+      persistenceStatus !== "invalid" &&
+      persistenceStatus !== "conflict",
+  );
 
   const run = (command: CommandInput, successMessage?: string): boolean => {
     const fullCommand = {
@@ -288,6 +324,9 @@ export default function DetectiveRunner({
     const persistenceResult = persistence.persistBeforeStateChange(
       result.value.state,
     );
+    if (fullCommand.type === "SubmitAccusation") {
+      setResultDialogDismissed(false);
+    }
     setState(result.value.state);
     if (
       persistenceResult !== "unavailable" &&
@@ -300,16 +339,16 @@ export default function DetectiveRunner({
     return true;
   };
 
-  const syncUrl = (caseId: string, nextView: DemoPhase) => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("case", caseId);
-    url.searchParams.set("view", nextView);
-    url.searchParams.delete("demo");
-    window.history.replaceState(
-      window.history.state,
-      "",
-      `${url.pathname}${url.search}${url.hash}`,
-    );
+  const syncUrl = (
+    route: GameRoute,
+    mode: "push" | "replace" = "push",
+  ) => {
+    const href = buildGameHref(window.location.href, route);
+    if (mode === "replace") {
+      window.history.replaceState(window.history.state, "", href);
+      return;
+    }
+    window.history.pushState(window.history.state, "", href);
   };
 
   useEffect(() => {
@@ -326,6 +365,15 @@ export default function DetectiveRunner({
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [resetDialogOpen]);
+
+  useEffect(() => {
+    if (!resultDialogOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismissResultDialog();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [dismissResultDialog, resultDialogOpen]);
 
   const progress = useMemo(() => {
     const parts: Array<readonly [number, number]> = [
@@ -363,14 +411,10 @@ export default function DetectiveRunner({
     return state.identifiedContradictionIds.includes(reference.id);
   };
 
-  const changeView = (phase: DemoPhase) => {
-    setView(phase);
-    if (!previewMode) syncUrl(activeCaseId, phase);
-  };
-
   const jumpToPreview = (phase: DemoPhase) => {
     if (!previewActive) return;
     setView(phase);
+    setResultDialogDismissed(false);
     const nextState = buildDemoState(phase);
     setState(nextState);
     setToast(null);
@@ -391,6 +435,20 @@ export default function DetectiveRunner({
     );
   };
 
+  const changeView = (phase: DemoPhase) => {
+    if (previewActive) {
+      jumpToPreview(phase);
+      return;
+    }
+    if (phase === view) return;
+    const nextRoute = transitionGameRoute(
+      { caseId: activeCaseId, view },
+      { type: "select-view", view: phase },
+    );
+    setView(nextRoute.view);
+    if (!previewMode) syncUrl(nextRoute);
+  };
+
   const changeCase = (caseId: string) => {
     if (caseId === activeCaseId) return;
 
@@ -405,10 +463,15 @@ export default function DetectiveRunner({
 
     if (!persistence.prepareCaseChange()) return;
 
-    const nextCompiled = resolveCase(caseId);
+    const nextRoute = transitionGameRoute(
+      { caseId: activeCaseId, view },
+      { type: "select-case", caseId },
+    );
+    const nextCompiled = resolveCase(nextRoute.caseId);
     const nextDefinition = nextCompiled.definition;
-    setActiveCaseId(caseId);
-    setView("briefing");
+    setActiveCaseId(nextRoute.caseId);
+    setView(nextRoute.view);
+    setResultDialogDismissed(false);
     setSelectedLocationId(nextDefinition.entryLocationIds[0] ?? "");
     setSelectedPersonId(
       nextDefinition.persons.find((person) => person.role === "suspect")?.id ?? "",
@@ -420,8 +483,76 @@ export default function DetectiveRunner({
       kind: "info",
       message: `${nextDefinition.meta.title} 사건 파일을 확인하고 있습니다.`,
     });
-    syncUrl(caseId, "briefing");
+    syncUrl(nextRoute);
   };
+
+  useEffect(() => {
+    if (previewMode) return;
+
+    const restoreRouteFromHistory = () => {
+      const url = new URL(window.location.href);
+      const nextRoute = resolveGameRoute({
+        requestedCaseId: url.searchParams.get("case") ?? undefined,
+        requestedView: url.searchParams.get("view") ?? undefined,
+        knownCaseIds: KNOWN_CASE_IDS,
+        fallbackCaseId: SHOWCASE_CASE_ID,
+      });
+
+      if (nextRoute.caseId === activeCaseId) {
+        setView(nextRoute.view);
+        return;
+      }
+
+      if (!persistence.prepareCaseChange()) {
+        // The traversal already moved onto the requested entry. Push the active
+        // route back on top so the requested entry remains available after the
+        // storage conflict is resolved.
+        window.history.pushState(
+          window.history.state,
+          "",
+          buildGameHref(window.location.href, {
+            caseId: activeCaseId,
+            view,
+          }),
+        );
+        return;
+      }
+
+      const nextCompiled = resolveCase(nextRoute.caseId);
+      const nextDefinition = nextCompiled.definition;
+      setActiveCaseId(nextRoute.caseId);
+      setView(nextRoute.view);
+      setSelectedLocationId(nextDefinition.entryLocationIds[0] ?? "");
+      setSelectedPersonId(
+        nextDefinition.persons.find((person) => person.role === "suspect")?.id ??
+          "",
+      );
+      setAccusation(accusationFromState(createInitialState(nextCompiled)));
+      setSupportRefs([]);
+      setResetDialogOpen(false);
+      setResultDialogDismissed(false);
+      setToast({
+        kind: "info",
+        message: `${nextDefinition.meta.title} 사건 파일을 확인하고 있습니다.`,
+      });
+    };
+
+    window.addEventListener("popstate", restoreRouteFromHistory);
+    return () => window.removeEventListener("popstate", restoreRouteFromHistory);
+  }, [activeCaseId, persistence.prepareCaseChange, previewMode, view]);
+
+  useEffect(() => {
+    if (previewMode) return;
+    const canonicalHref = buildGameHref(window.location.href, {
+      caseId: activeCaseId,
+      view,
+    });
+    const currentUrl = new URL(window.location.href);
+    const currentHref = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+    if (currentHref !== canonicalHref) {
+      window.history.replaceState(window.history.state, "", canonicalHref);
+    }
+  }, [activeCaseId, previewMode, view]);
 
   const closeResetDialog = () => {
     setResetDialogOpen(false);
@@ -442,124 +573,36 @@ export default function DetectiveRunner({
     const freshState = createInitialState(compiledCase);
     const persistentRecordCleared = persistence.reset(freshState);
     applyInvestigationState(freshState);
-    setView("briefing");
+    const nextRoute = transitionGameRoute(
+      { caseId: activeCaseId, view },
+      { type: "reset-case" },
+    );
+    setView(nextRoute.view);
     closeResetDialog();
     if (persistentRecordCleared) {
       setToast({ kind: "success", message: "이 사건의 조사 기록을 초기화했습니다." });
     }
-    syncUrl(activeCaseId, "briefing");
+    syncUrl(nextRoute, "replace");
   };
 
   const renderBriefing = () => (
-    <section className="webtoon-stage briefing-episode" aria-labelledby="briefing-title">
-      <div className="episode-heading">
-        <div>
-          <p className="eyebrow">INTERACTIVE MYSTERY TOON</p>
-          <span>EP. {episodeNumber}</span>
-        </div>
-        <p>실제 사건의 수사 구조를 참고해<br />허구로 재구성한 미스터리입니다.</p>
-      </div>
-
-      <div className="toon-panel opening-panel">
-        <div className="halftone" aria-hidden="true" />
-        <div className="opening-copy">
-          <span className="chapter-slug">합성 허구 사건 파일</span>
-          <h1 id="briefing-title">{definition.meta.title}</h1>
-          <p>{definition.meta.summary}</p>
-        </div>
-        <Image
-          className="opening-duo"
-          src="/characters/detective-duo-front.png"
-          alt="사건 현장에 도착한 탐정과 조수"
-          width={640}
-          height={360}
-          priority
-        />
-        <div className="speech-bubble opening-bubble">
-          <strong>탐정</strong>
-          <p>거짓말의 수가 아니라,<br />범행 시간과의 연결을 봐.</p>
-        </div>
-        <span className="panel-number">01</span>
-      </div>
-
-      <div className="toon-panel case-panel">
-        <div className="case-copy">
-          <p className="panel-caption">CASE FILE, EP. {episodeNumber}</p>
-          <h2>세 사람의 진술과,<br />여섯 개의 독립 단서.</h2>
-          <p>{definition.meta.briefing}</p>
-          <div className="case-chips" aria-label="사건 핵심 정보">
-            <span><small>장소</small>{definition.locations.length}곳</span>
-            <span><small>단서</small>{definition.evidence.length}개</span>
-            <span><small>용의자</small>{definition.persons.filter((person) => person.role === "suspect").length}명</span>
-          </div>
-        </div>
-        <div className="record-room-art" aria-label="잠긴 기록실 재구성도">
-          <span className="shelf shelf-one" />
-          <span className="shelf shelf-two" />
-          <span className="crime-door" />
-          <span className="crime-table" />
-          <span className="evidence-marker marker-one">A</span>
-          <span className="evidence-marker marker-two">B</span>
-          <span className="police-tape">DO NOT CROSS, CASE {episodeNumber}, DO NOT CROSS</span>
-        </div>
-        <span className="panel-number light">02</span>
-      </div>
-
-      <div className="episode-cta">
-        <div>
-          <span>플레이테스트용 프로토타입</span>
-          <strong>당신의 선택이 다음 컷을 연다</strong>
-        </div>
-        <button
-          className="button primary comic-cta"
-          type="button"
-          onClick={() => {
-            run(
-              { type: "VisitLocation", locationId: definition.entryLocationIds[0] ?? "" },
-              `${definition.locations[0]?.name ?? "사건 현장"}에 도착했습니다.`,
-            );
-            changeView("scene");
-          }}
-        >
-          수사 시작 <span aria-hidden="true">→</span>
-        </button>
-      </div>
-
-      <section className="season-library" aria-labelledby="season-library-title">
-        <header>
-          <div>
-            <p className="eyebrow">SEASON 01, CASE LIBRARY</p>
-            <h2 id="season-library-title">사건은 기다리지 않는다</h2>
-          </div>
-          <span><strong>{caseLibrary.length}</strong> CASE DRAFTS, 개발 중</span>
-        </header>
-        <div className="season-case-grid">
-          {caseLibrary.map((entry) => {
-            const active = entry.id === activeCaseId;
-            return (
-              <button
-                type="button"
-                key={entry.id}
-                className={`season-case-card ${active ? "active" : ""}`}
-                aria-pressed={active}
-                onClick={() => changeCase(entry.id)}
-              >
-                <span className="season-case-number">
-                  EP.{String(entry.episode).padStart(3, "0")}
-                </span>
-                <strong>{entry.definition.meta.title}</strong>
-                <p>{entry.mechanics[0]}</p>
-                <small>{active ? "현재 사건" : "사건 열기"}<i>→</i></small>
-              </button>
-            );
-          })}
-        </div>
-        <footer>
-          <span>하루 제한 없음</span>
-          <p>원하는 순서로 플레이할 수 있으며, 모든 사건은 실제 인물을 재현하지 않은 합성 허구입니다.</p>
-        </footer>
-      </section>
-    </section>
+    <BriefingEpisode
+      definition={definition}
+      episodeNumber={episodeNumber}
+      activeCaseId={activeCaseId}
+      cases={caseLibrary}
+      onStart={() => {
+        run(
+          {
+            type: "VisitLocation",
+            locationId: definition.entryLocationIds[0] ?? "",
+          },
+          `${definition.locations[0]?.name ?? "사건 현장"}에 도착했습니다.`,
+        );
+        changeView("scene");
+      }}
+      onOpenCase={changeCase}
+    />
   );
 
   const renderScene = () => {
@@ -954,7 +997,11 @@ export default function DetectiveRunner({
           <span>EP.{episodeNumber}</span>
           <label className="case-picker">
             <span className="sr-only">플레이할 사건 선택</span>
-            <select value={activeCaseId} onChange={(event) => changeCase(event.target.value)}>
+            <select
+              ref={casePickerRef}
+              value={activeCaseId}
+              onChange={(event) => changeCase(event.target.value)}
+            >
               <option value={SHOWCASE_CASE_ID}>쇼케이스, 닫힌 기록실의 17분</option>
               {caseLibrary.map((entry) => (
                 <option key={entry.id} value={entry.id}>
@@ -1016,61 +1063,22 @@ export default function DetectiveRunner({
       </header>
       <div className="progress-strip"><span style={{ width: `${progress}%` }} /></div>
       {persistenceStatus === "restoring" ? (
-        <section className="storage-state" role="status" aria-live="polite">
-          <p className="eyebrow">LOCAL SAVE, VERIFYING</p>
-          <h1>저장된 조사 기록을 확인하고 있습니다.</h1>
-          <p>검증이 끝나기 전에는 빈 사건 상태를 저장하지 않습니다.</p>
-        </section>
+        <PersistenceBlockingState status="restoring" />
       ) : persistenceStatus === "invalid" ? (
-        <section className="storage-state storage-recovery" role="alert">
-          <p className="eyebrow">LOCAL SAVE, RECOVERY REQUIRED</p>
-          <h1>이 사건의 저장 기록을 읽을 수 없습니다.</h1>
-          <p>
-            손상되었거나 현재 사건 리비전과 맞지 않는 기록은 자동으로 덮어쓰지
-            않습니다. 다시 확인하거나 이 사건 기록만 삭제한 뒤 처음부터 시작할 수
-            있습니다.
-          </p>
-          <small>{persistenceError?.code ?? "INVALID_SAVE_DATA"}</small>
-          <div className="storage-actions">
-            <button className="button ghost" type="button" onClick={persistence.retry}>
-              다시 확인
-            </button>
-            <button className="button danger" type="button" onClick={resetCurrentCase}>
-              기록 삭제 후 처음부터
-            </button>
-          </div>
-          <p className="storage-hint">다른 사건은 상단 사건 선택기에서 열 수 있습니다.</p>
-        </section>
+        <PersistenceBlockingState
+          status="invalid"
+          errorCode={persistenceError?.code}
+          onRetry={persistence.retry}
+          onReset={resetCurrentCase}
+        />
       ) : persistenceStatus === "conflict" ? (
-        <section className="storage-state storage-conflict" role="alert">
-          <p className="eyebrow">LOCAL SAVE, CONFLICT</p>
-          <h1>다른 탭에서 이 사건의 조사 기록이 바뀌었습니다.</h1>
-          <p>
-            현재 탭은 자동 저장을 멈췄습니다. 다른 탭의 기록을 불러오거나 현재 탭의
-            기록으로 명시적으로 덮어쓸 수 있습니다.
-          </p>
-          {persistenceError && <small>{persistenceError.code}</small>}
-          <div className="storage-actions">
-            <button
-              className="button ghost"
-              type="button"
-              disabled={!persistence.canLoadOtherTab}
-              onClick={persistence.loadOtherTab}
-            >
-              다른 탭 기록 불러오기
-            </button>
-            <button
-              className="button danger"
-              type="button"
-              onClick={persistence.overwriteWithCurrentTab}
-            >
-              현재 탭 기록 덮어쓰기
-            </button>
-          </div>
-          <p className="storage-hint">
-            충돌을 해결하기 전에는 이 탭에서 사건을 전환하지 않습니다.
-          </p>
-        </section>
+        <PersistenceBlockingState
+          status="conflict"
+          errorCode={persistenceError?.code}
+          canLoadOtherTab={persistence.canLoadOtherTab}
+          onLoadOtherTab={persistence.loadOtherTab}
+          onOverwrite={persistence.overwriteWithCurrentTab}
+        />
       ) : (
       <div className="game-body">
         <nav className="sidebar" aria-label="수사 단계">
@@ -1096,42 +1104,26 @@ export default function DetectiveRunner({
       </div>
       )}
       {toast && <button type="button" className={`toast ${toast.kind}`} onClick={() => setToast(null)}><span>{toast.kind === "error" ? "!" : toast.kind === "success" ? "✓" : "i"}</span>{toast.message}</button>}
-      {state.accusationResult &&
-        !resetDialogOpen &&
-        persistenceStatus !== "restoring" &&
-        persistenceStatus !== "invalid" &&
-        persistenceStatus !== "conflict" && (
-        <div className="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-title">
-          <div className={`result-card ${state.accusationResult.solved ? "solved" : "failed"}`}>
-            <p className="eyebrow">CASE CLOSED, 판정 완료</p>
-            <div className="result-seal">{state.accusationResult.solved ? "✓" : "×"}</div>
-            <h2 id="result-title">{state.accusationResult.tier === "solved-complete" ? "완전 입증" : state.accusationResult.solved ? "사건 해결" : state.accusationResult.tier === "weak-case" ? "입증 부족" : "잘못된 고발"}</h2>
-            <p>{state.accusationResult.solved ? "모든 핵심 연결이 확보되었습니다. 고발 내용과 제출 근거가 사건의 진상을 입증합니다." : "지목과 근거 사이에 아직 설명되지 않은 틈이 있습니다."}</p>
-            <div className="score-ring"><strong>{state.accusationResult.score}</strong><span>/ {state.accusationResult.maxScore}</span></div>
-            <div className="result-stats"><span>범인 <b>{state.accusationResult.correctSlots.suspect ? "✓" : "×"}</b></span><span>수단 <b>{state.accusationResult.correctSlots.method ? "✓" : "×"}</b></span><span>시각 <b>{state.accusationResult.correctSlots.time ? "✓" : "×"}</b></span><span>동기 <b>{state.accusationResult.correctSlots.motive ? "✓" : "×"}</b></span></div>
-            <button className="button primary" type="button" onClick={(event) => previewActive ? jumpToPreview("accusation") : openResetDialog(event)}>{previewActive ? "보고서 프리뷰로 돌아가기" : "사건 다시 시작"}</button>
-          </div>
-        </div>
+      {resultDialogOpen && state.accusationResult && (
+        <CaseResultDialog
+          result={state.accusationResult}
+          primaryLabel={
+            previewActive ? "보고서 프리뷰로 돌아가기" : "사건 다시 시작"
+          }
+          onDismiss={dismissResultDialog}
+          onPrimaryClick={(event) =>
+            previewActive
+              ? jumpToPreview("accusation")
+              : openResetDialog(event)
+          }
+        />
       )}
       {resetDialogOpen && !previewMode && (
-        <div className="result-modal reset-confirmation" role="dialog" aria-modal="true" aria-labelledby="reset-title" aria-describedby="reset-description">
-          <div className="result-card">
-            <p className="eyebrow">RESET LOCAL PROGRESS</p>
-            <h2 id="reset-title">이 사건을 처음부터 시작할까요?</h2>
-            <p id="reset-description">
-              <strong>{definition.meta.title}</strong>의 이 브라우저 저장 기록만 삭제합니다.
-              다른 사건의 진행 기록은 유지됩니다.
-            </p>
-            <div className="reset-actions">
-              <button className="button ghost" type="button" autoFocus onClick={closeResetDialog}>
-                취소
-              </button>
-              <button className="button danger" type="button" onClick={resetCurrentCase}>
-                기록 삭제 후 처음부터
-              </button>
-            </div>
-          </div>
-        </div>
+        <ResetConfirmationDialog
+          caseTitle={definition.meta.title}
+          onCancel={closeResetDialog}
+          onConfirm={resetCurrentCase}
+        />
       )}
     </main>
   );

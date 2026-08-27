@@ -11,6 +11,7 @@
     "sourceMap": false
   },
   "include": [
+    "lib/game-navigation.ts",
     "lib/investigation-storage.ts",
     "lib/preview.ts"
   ],

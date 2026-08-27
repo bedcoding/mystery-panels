@@ -9,6 +9,8 @@
     "dev": "next dev --webpack --port 3300",
     "prebuild": "npm run build -w @mystery-panels/domain",
     "build": "next build --webpack",
+    "pretest:storage": "npm run build -w @mystery-panels/domain",
+    "test:storage": "tsc -p tsconfig.storage-test.json && node --test lib/investigation-storage.test.mjs",
     "typecheck": "npm run build -w @mystery-panels/domain && tsc --noEmit",
     "start": "next start --port 3300"
   },

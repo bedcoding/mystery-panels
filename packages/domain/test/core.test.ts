@@ -4,6 +4,7 @@ import {
   fail,
   match,
   ok as assertOk,
+  throws,
 } from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -11,8 +12,17 @@ import {
   createInitialState,
   decide,
   execute,
+  MAX_COMMAND_ID_LENGTH,
   replay,
 } from "../src/engine.js";
+import {
+  createInvestigationSnapshot,
+  INVESTIGATION_REPLAY_SEMANTICS_VERSION,
+  INVESTIGATION_STORAGE_SCHEMA_VERSION,
+  MAX_INVESTIGATION_SNAPSHOT_EVENTS,
+  parseInvestigationSnapshot,
+  restoreInvestigationSnapshot,
+} from "../src/index.js";
 import { caseLibrary } from "../src/case-library.js";
 import { closedArchiveCase } from "../src/sample-case.js";
 import { compileCase, validateCase } from "../src/validator.js";
@@ -194,6 +204,55 @@ function exhaustReachableCommands(compiled: CompiledCase): InvestigationState {
   }
 
   fail("closedArchiveCase walkthrough did not reach a fixed point");
+}
+
+function solveExpectedAccusation(compiled: CompiledCase): InvestigationState {
+  let state = exhaustReachableCommands(compiled);
+  const supportRefs: SupportRef[] = [];
+  const seen = new Set<string>();
+  const add = (reference: SupportRef): void => {
+    const key = `${reference.kind}:${reference.id}`;
+    if (!seen.has(key)) {
+      assertOk(supportAcquired(state, reference));
+      seen.add(key);
+      supportRefs.push(reference);
+    }
+  };
+
+  const groups = [...compiled.definition.adjudication.proofGroups].sort(
+    (left, right) => Number(right.required) - Number(left.required),
+  );
+  for (const group of groups) {
+    const candidate: SupportRef[] = [...group.allOf];
+    if (group.anyOf.length > 0) {
+      const alternative = group.anyOf.find((reference) =>
+        supportAcquired(state, reference),
+      );
+      assertOk(alternative);
+      candidate.push(alternative);
+    }
+    const newCount = candidate.filter(
+      (reference) => !seen.has(`${reference.kind}:${reference.id}`),
+    ).length;
+    if (
+      supportRefs.length + newCount <=
+      compiled.definition.accusationForm.maxSupportRefs
+    ) {
+      for (const reference of candidate) add(reference);
+    } else if (group.required) {
+      fail(`required proof group ${group.id} exceeds maxSupportRefs`);
+    }
+  }
+
+  state = executeOk(compiled, state, {
+    type: "SubmitAccusation",
+    commandId: "snapshot-solved-accusation",
+    submission: {
+      ...compiled.definition.adjudication.expected,
+      supportRefs,
+    },
+  }).state;
+  return state;
 }
 
 describe("mystery panels domain core", () => {
@@ -541,6 +600,50 @@ describe("mystery panels domain core", () => {
     equal(result.error.code, "INVALID_EVENT_STREAM");
   });
 
+  test("commands, replay, and snapshot parsing share one command id policy", () => {
+    const compiled = compiledFixture();
+    const initial = createInitialState(compiled);
+
+    for (const commandId of ["", "   ", "x".repeat(MAX_COMMAND_ID_LENGTH + 1)]) {
+      const command: InvestigationCommand = {
+        type: "VisitLocation",
+        commandId,
+        locationId: "loc_records",
+      };
+      for (const result of [
+        decide(compiled, initial, command),
+        execute(compiled, initial, command),
+      ]) {
+        equal(result.ok, false);
+        if (result.ok) fail("an invalid command id must be rejected");
+        equal(result.error.code, "INVALID_COMMAND_ID");
+      }
+
+      const event: DomainEvent = {
+        type: "LocationVisited",
+        commandId,
+        caseId: initial.caseId,
+        caseRevision: initial.caseRevision,
+        locationId: "loc_records",
+      };
+      const replayResult = replay(compiled, [event]);
+      equal(replayResult.ok, false);
+      if (replayResult.ok) fail("replay must reject an invalid command id");
+      equal(replayResult.error.code, "INVALID_COMMAND_ID");
+
+      const parseResult = parseInvestigationSnapshot({
+        storageSchemaVersion: INVESTIGATION_STORAGE_SCHEMA_VERSION,
+        replaySemanticsVersion: INVESTIGATION_REPLAY_SEMANTICS_VERSION,
+        caseId: initial.caseId,
+        caseRevision: initial.caseRevision,
+        events: [event],
+      });
+      equal(parseResult.ok, false);
+      if (parseResult.ok) fail("snapshot parsing must reject an invalid command id");
+      equal(parseResult.error.code, "INVALID_COMMAND_ID");
+    }
+  });
+
   test("event replay rejects an unknown FindingLearned event", () => {
     const compiled = compiledFixture();
     let state = createInitialState(compiled);
@@ -595,6 +698,363 @@ describe("mystery panels domain core", () => {
     if (result.ok) fail("a forged accusation result must fail replay");
     equal(result.error.code, "INVALID_EVENT_STREAM");
     equal(result.error.details.commandId, "forged-evaluation");
+  });
+
+  test("a solved JSON snapshot round-trip covers every event payload", () => {
+    const compiled = compiledFixture();
+    const state = solveExpectedAccusation(compiled);
+    const snapshot = createInvestigationSnapshot(state);
+    const jsonInput: unknown = JSON.parse(JSON.stringify(snapshot));
+
+    const eventTypes = new Set(state.events.map((event) => event.type));
+    deepStrictEqual(
+      [...eventTypes].sort(),
+      [
+        "AccusationEvaluated",
+        "AccusationSubmitted",
+        "ActionPerformed",
+        "AnalysisCompleted",
+        "ContradictionIdentified",
+        "EvidenceCollected",
+        "EvidenceDiscovered",
+        "FindingLearned",
+        "LocationVisited",
+        "PersonConfronted",
+        "QuestionAsked",
+        "StatementObtained",
+      ].sort(),
+    );
+
+    equal(
+      snapshot.storageSchemaVersion,
+      INVESTIGATION_STORAGE_SCHEMA_VERSION,
+    );
+    equal(
+      snapshot.replaySemanticsVersion,
+      INVESTIGATION_REPLAY_SEMANTICS_VERSION,
+    );
+    deepStrictEqual(
+      unwrap(parseInvestigationSnapshot(jsonInput), "parse snapshot"),
+      snapshot,
+    );
+    deepStrictEqual(
+      unwrap(
+        restoreInvestigationSnapshot(compiled, jsonInput),
+        "restore snapshot",
+      ),
+      state,
+    );
+  });
+
+  test("snapshot restore rejects old and future schema versions", () => {
+    const compiled = compiledFixture();
+    const snapshot = createInvestigationSnapshot(createInitialState(compiled));
+
+    for (const storageSchemaVersion of [0, 2]) {
+      const result = restoreInvestigationSnapshot(compiled, {
+        ...snapshot,
+        storageSchemaVersion,
+      });
+      equal(result.ok, false);
+      if (result.ok) {
+        fail(`storage schema version ${storageSchemaVersion} must be rejected`);
+      }
+      equal(result.error.code, "UNSUPPORTED_SAVE_VERSION");
+      equal(
+        result.error.details.savedStorageSchemaVersion,
+        storageSchemaVersion,
+      );
+    }
+  });
+
+  test("snapshot restore fails closed for unsupported replay semantics", () => {
+    const compiled = compiledFixture();
+    const snapshot = createInvestigationSnapshot(createInitialState(compiled));
+
+    for (const replaySemanticsVersion of [0, 2]) {
+      const result = restoreInvestigationSnapshot(compiled, {
+        ...snapshot,
+        replaySemanticsVersion,
+      });
+      equal(result.ok, false);
+      if (result.ok) fail("unsupported replay semantics must be rejected");
+      equal(result.error.code, "UNSUPPORTED_REPLAY_VERSION");
+      equal(
+        result.error.details.savedReplaySemanticsVersion,
+        replaySemanticsVersion,
+      );
+    }
+  });
+
+  test("snapshot restore rejects malformed JSON shapes without throwing", () => {
+    const compiled = compiledFixture();
+    const snapshot = createInvestigationSnapshot(createInitialState(compiled));
+    const malformedInputs: unknown[] = [
+      null,
+      [],
+      {},
+      { ...snapshot, storageSchemaVersion: "1" },
+      { ...snapshot, caseRevision: 0 },
+      { ...snapshot, events: {} },
+      { ...snapshot, events: [null] },
+      { ...snapshot, unexpected: true },
+      {
+        ...snapshot,
+        events: [
+          {
+            type: "UnknownEvent",
+            commandId: "unknown-event",
+            caseId: snapshot.caseId,
+            caseRevision: snapshot.caseRevision,
+          },
+        ],
+      },
+    ];
+
+    for (const input of malformedInputs) {
+      const result = restoreInvestigationSnapshot(compiled, input);
+      equal(result.ok, false);
+      if (result.ok) fail("malformed snapshot must be rejected");
+      equal(result.error.code, "INVALID_SAVE_DATA");
+    }
+
+    const hostile = Object.defineProperty({}, "storageSchemaVersion", {
+      get(): never {
+        throw new Error("unreadable property");
+      },
+    });
+    const hostileResult = restoreInvestigationSnapshot(compiled, hostile);
+    equal(hostileResult.ok, false);
+    if (hostileResult.ok) fail("unreadable snapshot must be rejected");
+    equal(hostileResult.error.code, "INVALID_SAVE_DATA");
+  });
+
+  test("snapshot parsing enforces the event limit before replay", () => {
+    const compiled = compiledFixture();
+    const state = executeOk(compiled, createInitialState(compiled), {
+      type: "VisitLocation",
+      commandId: "oversized-seed",
+      locationId: "loc_records",
+    }).state;
+    const snapshot = createInvestigationSnapshot(state);
+    const firstEvent = snapshot.events[0];
+    assertOk(firstEvent);
+    const oversizedEvents = Array.from(
+      { length: MAX_INVESTIGATION_SNAPSHOT_EVENTS + 1 },
+      () => structuredClone(firstEvent),
+    );
+
+    const parsed = parseInvestigationSnapshot({
+      ...snapshot,
+      events: oversizedEvents,
+    });
+    equal(parsed.ok, false);
+    if (parsed.ok) fail("an oversized snapshot must not parse");
+    equal(parsed.error.code, "INVALID_SAVE_DATA");
+    equal(
+      parsed.error.details.maximumEvents,
+      MAX_INVESTIGATION_SNAPSHOT_EVENTS,
+    );
+
+    throws(
+      () => createInvestigationSnapshot({ ...state, events: oversizedEvents }),
+      RangeError,
+    );
+  });
+
+  test("snapshot parsing validates every event payload and rejects unknown keys", () => {
+    const compiled = compiledFixture();
+    const snapshot = createInvestigationSnapshot(solveExpectedAccusation(compiled));
+    const requiredPayloadKey: Record<DomainEvent["type"], string> = {
+      LocationVisited: "locationId",
+      ActionPerformed: "actionId",
+      EvidenceDiscovered: "evidenceId",
+      EvidenceCollected: "evidenceId",
+      AnalysisCompleted: "analysisId",
+      FindingLearned: "findingId",
+      QuestionAsked: "matchedRuleId",
+      StatementObtained: "statementId",
+      ContradictionIdentified: "contradictionId",
+      PersonConfronted: "personId",
+      AccusationSubmitted: "submission",
+      AccusationEvaluated: "result",
+    };
+
+    for (const [type, payloadKey] of Object.entries(requiredPayloadKey)) {
+      const candidate = structuredClone(snapshot) as unknown as {
+        events: Array<Record<string, unknown>>;
+      };
+      const event = candidate.events.find((entry) => entry.type === type);
+      assertOk(event, `fixture must contain ${type}`);
+      delete event[payloadKey];
+      const result = parseInvestigationSnapshot(candidate);
+      equal(result.ok, false, `${type} accepted a missing ${payloadKey}`);
+      if (result.ok) fail(`${type} payload must be exact`);
+      equal(result.error.code, "INVALID_SAVE_DATA");
+    }
+
+    const extraEventKey = structuredClone(snapshot) as unknown as {
+      events: Array<Record<string, unknown>>;
+    };
+    const firstEvent = extraEventKey.events[0];
+    assertOk(firstEvent);
+    firstEvent.unexpected = true;
+    const extraEventResult = parseInvestigationSnapshot(extraEventKey);
+    equal(extraEventResult.ok, false);
+    if (extraEventResult.ok) fail("unknown event keys must be rejected");
+    equal(extraEventResult.error.code, "INVALID_SAVE_DATA");
+
+    const nested = structuredClone(snapshot);
+    const submitted = nested.events.find(
+      (event) => event.type === "AccusationSubmitted",
+    );
+    const evaluated = nested.events.find(
+      (event) => event.type === "AccusationEvaluated",
+    );
+    assertOk(submitted?.type === "AccusationSubmitted");
+    assertOk(evaluated?.type === "AccusationEvaluated");
+    const firstReference = submitted.submission.supportRefs[0];
+    assertOk(firstReference);
+    (firstReference as SupportRef & { unexpected?: boolean }).unexpected = true;
+    const nestedSupportResult = parseInvestigationSnapshot(nested);
+    equal(nestedSupportResult.ok, false);
+    if (nestedSupportResult.ok) fail("unknown support-ref keys must be rejected");
+    equal(nestedSupportResult.error.code, "INVALID_SAVE_DATA");
+
+    const nestedResult = structuredClone(snapshot);
+    const nestedEvaluation = nestedResult.events.find(
+      (event) => event.type === "AccusationEvaluated",
+    );
+    assertOk(nestedEvaluation?.type === "AccusationEvaluated");
+    (
+      nestedEvaluation.result.correctSlots as typeof nestedEvaluation.result.correctSlots & {
+        unexpected?: boolean;
+      }
+    ).unexpected = true;
+    const nestedResultParse = parseInvestigationSnapshot(nestedResult);
+    equal(nestedResultParse.ok, false);
+    if (nestedResultParse.ok) fail("unknown result keys must be rejected");
+    equal(nestedResultParse.error.code, "INVALID_SAVE_DATA");
+  });
+
+  test("created and parsed snapshots do not alias caller-owned event objects", () => {
+    const compiled = compiledFixture();
+    const state = solveExpectedAccusation(compiled);
+    const originalState = structuredClone(state);
+    const snapshot = createInvestigationSnapshot(state);
+    const snapshotSubmission = snapshot.events.find(
+      (event) => event.type === "AccusationSubmitted",
+    );
+    assertOk(snapshotSubmission?.type === "AccusationSubmitted");
+    snapshotSubmission.submission.suspectId = "mutated-snapshot-suspect";
+    const snapshotReference = snapshotSubmission.submission.supportRefs[0];
+    assertOk(snapshotReference);
+    snapshotReference.id = "mutated-snapshot-reference";
+    deepStrictEqual(state, originalState);
+
+    const raw = JSON.parse(JSON.stringify(createInvestigationSnapshot(state))) as {
+      events: DomainEvent[];
+    };
+    const parsed = unwrap(parseInvestigationSnapshot(raw), "parse detached snapshot");
+    const rawSubmission = raw.events.find(
+      (event) => event.type === "AccusationSubmitted",
+    );
+    const parsedSubmission = parsed.events.find(
+      (event) => event.type === "AccusationSubmitted",
+    );
+    assertOk(rawSubmission?.type === "AccusationSubmitted");
+    assertOk(parsedSubmission?.type === "AccusationSubmitted");
+    const parsedSuspectId = parsedSubmission.submission.suspectId;
+    rawSubmission.submission.suspectId = "mutated-input-suspect";
+    equal(parsedSubmission.submission.suspectId, parsedSuspectId);
+  });
+
+  test("snapshot restore binds both its envelope and events to one case revision", () => {
+    const compiled = compiledFixture();
+    const initial = createInitialState(compiled);
+    const snapshot = createInvestigationSnapshot(initial);
+
+    for (const input of [
+      { ...snapshot, caseId: "case_elsewhere" },
+      { ...snapshot, caseRevision: snapshot.caseRevision + 1 },
+    ]) {
+      const result = restoreInvestigationSnapshot(compiled, input);
+      equal(result.ok, false);
+      if (result.ok) fail("a snapshot for another case revision must be rejected");
+      equal(result.error.code, "CASE_MISMATCH");
+    }
+
+    const state = executeOk(compiled, initial, {
+      type: "VisitLocation",
+      commandId: "mismatched-event-visit",
+      locationId: "loc_records",
+    }).state;
+    const eventMismatch = JSON.parse(
+      JSON.stringify(createInvestigationSnapshot(state)),
+    ) as { events: DomainEvent[] };
+    const firstEvent = eventMismatch.events[0];
+    assertOk(firstEvent);
+    firstEvent.caseRevision += 1;
+
+    const eventResult = restoreInvestigationSnapshot(compiled, eventMismatch);
+    equal(eventResult.ok, false);
+    if (eventResult.ok) fail("event metadata must match its snapshot envelope");
+    equal(eventResult.error.code, "CASE_MISMATCH");
+  });
+
+  test("snapshot restore rejects injected and malformed event payloads", () => {
+    const compiled = compiledFixture();
+    const state = executeOk(compiled, createInitialState(compiled), {
+      type: "VisitLocation",
+      commandId: "tampered-snapshot-visit",
+      locationId: "loc_records",
+    }).state;
+    const tampered = JSON.parse(
+      JSON.stringify(createInvestigationSnapshot(state)),
+    ) as {
+      caseId: string;
+      caseRevision: number;
+      events: DomainEvent[];
+    };
+    const firstEvent = tampered.events[0];
+    const firstFinding = compiled.definition.findings[0];
+    assertOk(firstEvent);
+    assertOk(firstFinding);
+    tampered.events.push({
+      type: "FindingLearned",
+      commandId: firstEvent.commandId,
+      caseId: tampered.caseId,
+      caseRevision: tampered.caseRevision,
+      findingId: firstFinding.id,
+    });
+
+    const tamperedResult = restoreInvestigationSnapshot(compiled, tampered);
+    equal(tamperedResult.ok, false);
+    if (tamperedResult.ok) fail("an injected derived event must be rejected");
+    equal(tamperedResult.error.code, "INVALID_EVENT_STREAM");
+
+    const malformedSubmission = {
+      storageSchemaVersion: INVESTIGATION_STORAGE_SCHEMA_VERSION,
+      replaySemanticsVersion: INVESTIGATION_REPLAY_SEMANTICS_VERSION,
+      caseId: compiled.definition.meta.id,
+      caseRevision: compiled.definition.meta.revision,
+      events: [
+        {
+          type: "AccusationSubmitted",
+          commandId: "malformed-snapshot-accusation",
+          caseId: compiled.definition.meta.id,
+          caseRevision: compiled.definition.meta.revision,
+          submission: null,
+        },
+      ],
+    };
+    const malformedResult = restoreInvestigationSnapshot(
+      compiled,
+      malformedSubmission,
+    );
+    equal(malformedResult.ok, false);
+    if (malformedResult.ok) fail("malformed accusation payload must be rejected");
+    equal(malformedResult.error.code, "INVALID_SAVE_DATA");
   });
 
   test("interview rules expose only an authored person/topic pairing", () => {

@@ -26,6 +26,28 @@ function fail(
   return { ok: false, error: { code, message, details } };
 }
 
+export const MAX_COMMAND_ID_LENGTH = 128 as const;
+
+export function isValidCommandId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    value.length <= MAX_COMMAND_ID_LENGTH
+  );
+}
+
+function validateCommandId(
+  commandId: unknown,
+  details: Record<string, unknown> = {},
+): Result<true, DomainError> {
+  if (isValidCommandId(commandId)) return ok(true);
+  return fail("INVALID_COMMAND_ID", "commandId가 올바르지 않습니다.", {
+    ...details,
+    commandIdLength: typeof commandId === "string" ? commandId.length : null,
+    maximumLength: MAX_COMMAND_ID_LENGTH,
+  });
+}
+
 function addUnique<T>(items: readonly T[], item: T): T[] {
   return items.includes(item) ? [...items] : [...items, item];
 }
@@ -263,6 +285,8 @@ export function decide(
   state: InvestigationState,
   command: InvestigationCommand,
 ): Result<DomainEvent[], DomainError> {
+  const commandIdValidation = validateCommandId(command.commandId);
+  if (!commandIdValidation.ok) return commandIdValidation;
   if (
     state.caseId !== compiled.definition.meta.id ||
     state.caseRevision !== compiled.definition.meta.revision
@@ -649,6 +673,8 @@ export function execute(
   state: InvestigationState,
   command: InvestigationCommand,
 ): Result<ExecutionResult, DomainError> {
+  const commandIdValidation = validateCommandId(command.commandId);
+  if (!commandIdValidation.ok) return commandIdValidation;
   if (state.processedCommandIds.includes(command.commandId)) {
     return ok({ state, events: [], duplicate: true });
   }
@@ -863,13 +889,16 @@ export function replay(
       event === null ||
       typeof event !== "object" ||
       typeof event.type !== "string" ||
-      typeof event.commandId !== "string" ||
-      event.commandId.length === 0
+      typeof event.commandId !== "string"
     ) {
       return fail("INVALID_EVENT_STREAM", "이벤트 기본 형식이 올바르지 않습니다.", {
         eventIndex,
       });
     }
+    const commandIdValidation = validateCommandId(event.commandId, {
+      eventIndex,
+    });
+    if (!commandIdValidation.ok) return commandIdValidation;
     if (
       event.caseId !== expectedCaseId ||
       event.caseRevision !== expectedCaseRevision

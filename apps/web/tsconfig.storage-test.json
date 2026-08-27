@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "declaration": false,
+    "incremental": false,
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "noEmit": false,
+    "outDir": ".storage-test-dist",
+    "rootDir": "lib",
+    "sourceMap": false
+  },
+  "include": [
+    "lib/investigation-storage.ts",
+    "lib/preview.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    ".next"
+  ]
+}

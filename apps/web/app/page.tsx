@@ -1,16 +1,16 @@
 import DetectiveRunner from "./DetectiveRunner";
-import { resolveDemoPreview } from "../lib/preview";
+import { resolveDemoPreview, resolveGameView } from "../lib/preview";
 
 export default async function DetectivePage({
   searchParams,
 }: {
-  searchParams: Promise<{ demo?: string; case?: string }>;
+  searchParams: Promise<{ demo?: string; case?: string; view?: string }>;
 }) {
-  const { demo, case: caseId } = await searchParams;
-  const preview = resolveDemoPreview(demo, process.env.NODE_ENV);
+  const { demo, case: caseId, view } = await searchParams;
+  const preview = resolveDemoPreview(demo, process.env.NODE_ENV, caseId);
   return (
     <DetectiveRunner
-      initialPhase={preview.phase}
+      initialPhase={preview.enabled ? preview.phase : resolveGameView(view)}
       initialCaseId={caseId}
       previewMode={preview.enabled}
     />

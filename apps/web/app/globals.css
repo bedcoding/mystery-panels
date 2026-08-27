@@ -1449,6 +1449,62 @@
     margin-top: 30px;
   }
 
+  .storage-state {
+    display: grid;
+    min-height: calc(100dvh - 74px);
+    place-content: center;
+    justify-items: center;
+    gap: 14px;
+    padding: 48px 24px;
+    color: var(--comic-ink);
+    background:
+      radial-gradient(circle at 50% 20%, rgba(255, 214, 55, 0.22), transparent 32%),
+      var(--comic-paper);
+    text-align: center;
+  }
+
+  .storage-state h1 {
+    max-width: 720px;
+    margin: 0;
+    font: 900 clamp(28px, 4vw, 52px)/1.05 var(--font-sans);
+    letter-spacing: -0.06em;
+  }
+
+  .storage-state > p:not(.eyebrow) {
+    max-width: 680px;
+    margin: 0;
+    color: #625d57;
+    font-size: 14px;
+    line-height: 1.75;
+  }
+
+  .storage-state > small {
+    padding: 6px 9px;
+    border: 1px solid var(--comic-ink);
+    background: #fff;
+    font: 800 9px/1 var(--font-mono);
+  }
+
+  .storage-actions,
+  .reset-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .storage-hint {
+    font-size: 11px !important;
+  }
+
+  .reset-confirmation .result-card {
+    max-width: 560px;
+  }
+
+  .reset-confirmation .result-card > p strong {
+    color: inherit;
+  }
+
   .toast {
     position: fixed;
     z-index: 140;
@@ -4011,6 +4067,43 @@
 
   .autosave i {
     background: #19a875;
+  }
+
+  .autosave.storage-restoring i,
+  .autosave.storage-ready i {
+    background: #e0a900;
+  }
+
+  .autosave.storage-invalid i,
+  .autosave.storage-unavailable i,
+  .autosave.storage-conflict i {
+    background: var(--comic-red);
+  }
+
+  .autosave.storage-preview i {
+    background: #777;
+  }
+
+  .progress-reset {
+    min-height: 30px;
+    padding: 6px 9px;
+    border: 2px solid var(--comic-ink);
+    color: var(--comic-ink);
+    background: var(--comic-white);
+    box-shadow: 2px 2px 0 var(--comic-ink);
+    cursor: pointer;
+    font: 850 9px/1 var(--font-sans);
+    white-space: nowrap;
+  }
+
+  .progress-reset:hover:not(:disabled),
+  .progress-reset:focus-visible {
+    background: var(--comic-yellow);
+  }
+
+  .progress-reset:disabled {
+    cursor: wait;
+    opacity: 0.55;
   }
 
   .demo-switcher {

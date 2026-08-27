@@ -12,7 +12,7 @@
     "build": "npm run build -w @mystery-panels/web",
     "typecheck": "npm run typecheck -w @mystery-panels/web",
     "test": "npm test -w @mystery-panels/domain",
-    "check": "npm run check -w @mystery-panels/domain && npm run typecheck -w @mystery-panels/web"
+    "check": "npm run check -w @mystery-panels/domain && npm run test:storage -w @mystery-panels/web && npm run typecheck -w @mystery-panels/web"
   },
   "engines": {
     "node": ">=20.12"

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   caseLibrary,
   compileCase,
@@ -20,6 +20,10 @@ import {
   compiledDemoCase,
   type DemoPhase,
 } from "../lib/demo";
+import {
+  useInvestigationPersistence,
+  type PersistenceStatus,
+} from "../lib/use-investigation-persistence";
 
 type CommandInput = InvestigationCommand extends infer Command
   ? Command extends { commandId: string }
@@ -135,6 +139,45 @@ function initialSupport(
   return collectedRefs.slice(0, compiled.definition.accusationForm.maxSupportRefs);
 }
 
+function accusationFromState(state: InvestigationState) {
+  if (!state.accusation) {
+    return { suspectId: "", methodId: "", timeId: "", motiveId: "" };
+  }
+  const { suspectId, methodId, timeId, motiveId } = state.accusation;
+  return { suspectId, methodId, timeId, motiveId };
+}
+
+function persistenceLabel(status: PersistenceStatus): string {
+  const labels: Record<PersistenceStatus, string> = {
+    restoring: "저장 기록 확인 중",
+    ready: "조사 기록 자동 저장",
+    saved: "조사 기록 저장됨",
+    invalid: "저장 기록 오류",
+    unavailable: "저장 불가, 현재 탭만 유지",
+    conflict: "다른 탭 기록과 충돌",
+    preview: "프리뷰, 저장 안 함",
+  };
+  return labels[status];
+}
+
+function persistenceTitle(status: PersistenceStatus): string {
+  if (status === "preview") return "프리뷰 기록은 저장하지 않습니다.";
+  if (status === "unavailable") {
+    return "브라우저 저장소를 사용할 수 없어 사건별 기록을 현재 탭에만 보관합니다.";
+  }
+  if (status === "conflict") {
+    return "다른 탭에서 바뀐 기록을 확인한 뒤 저장 방향을 선택해야 합니다.";
+  }
+  return "사건별 조사 이벤트를 이 브라우저에 저장합니다. 계정 간 동기화는 지원하지 않습니다.";
+}
+
+function nextUiCommandId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `ui-${globalThis.crypto.randomUUID()}`;
+  }
+  return `ui-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export default function DetectiveRunner({
   initialPhase,
   initialCaseId,
@@ -147,7 +190,11 @@ export default function DetectiveRunner({
   const firstCaseId = validCaseId(initialCaseId);
   const initialPreviewActive = previewMode && firstCaseId === SHOWCASE_CASE_ID;
   const startingPhase: DemoPhase =
-    initialPreviewActive ? initialPhase : "briefing";
+    previewMode
+      ? initialPreviewActive
+        ? initialPhase
+        : "briefing"
+      : initialPhase;
   const [activeCaseId, setActiveCaseId] = useState(firstCaseId);
   const compiledCase = useMemo(() => resolveCase(activeCaseId), [activeCaseId]);
   const definition = compiledCase.definition;
@@ -184,24 +231,101 @@ export default function DetectiveRunner({
       initialPreviewActive,
     );
   });
-  const commandSequence = useRef(0);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const resetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const topResetButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const applyInvestigationState = useCallback(
+    (restoredState: InvestigationState) => {
+      setState(restoredState);
+      setSelectedLocationId(
+        restoredState.visitedLocationIds.at(-1) ??
+          definition.entryLocationIds[0] ??
+          "",
+      );
+      setSelectedPersonId(
+        definition.persons.find((person) => person.role === "suspect")?.id ?? "",
+      );
+      setAccusation(accusationFromState(restoredState));
+      setSupportRefs(
+        restoredState.accusation
+          ? restoredState.accusation.supportRefs.map((reference) => ({
+              ...reference,
+            }))
+          : [],
+      );
+    },
+    [definition],
+  );
+
+  const persistence = useInvestigationPersistence({
+    previewMode,
+    compiledCase,
+    state,
+    onStateLoaded: applyInvestigationState,
+    onNotice: setToast,
+  });
+  const persistenceStatus = persistence.status;
+  const persistenceError = persistence.error;
 
   const run = (command: CommandInput, successMessage?: string): boolean => {
     const fullCommand = {
       ...command,
-      commandId: `ui-${++commandSequence.current}`,
+      commandId: nextUiCommandId(),
     } as InvestigationCommand;
     const result = execute(compiledCase, state, fullCommand);
     if (!result.ok) {
       setToast({ kind: "error", message: commandMessage(result.error) });
       return false;
     }
-    setState(result.value.state);
-    setToast(
-      successMessage ? { kind: "success", message: successMessage } : null,
+    if (result.value.duplicate) {
+      setToast({
+        kind: "error",
+        message: "명령 식별자가 충돌했습니다. 다시 시도해 주세요.",
+      });
+      return false;
+    }
+    const persistenceResult = persistence.persistBeforeStateChange(
+      result.value.state,
     );
+    setState(result.value.state);
+    if (
+      persistenceResult !== "unavailable" &&
+      persistenceResult !== "conflict"
+    ) {
+      setToast(
+        successMessage ? { kind: "success", message: successMessage } : null,
+      );
+    }
     return true;
   };
+
+  const syncUrl = (caseId: string, nextView: DemoPhase) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("case", caseId);
+    url.searchParams.set("view", nextView);
+    url.searchParams.delete("demo");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  };
+
+  useEffect(() => {
+    if (!resetDialogOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setResetDialogOpen(false);
+      window.requestAnimationFrame(() => {
+        const trigger = resetTriggerRef.current;
+        if (trigger?.isConnected) trigger.focus();
+        else topResetButtonRef.current?.focus();
+      });
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [resetDialogOpen]);
 
   const progress = useMemo(() => {
     const parts: Array<readonly [number, number]> = [
@@ -239,6 +363,11 @@ export default function DetectiveRunner({
     return state.identifiedContradictionIds.includes(reference.id);
   };
 
+  const changeView = (phase: DemoPhase) => {
+    setView(phase);
+    if (!previewMode) syncUrl(activeCaseId, phase);
+  };
+
   const jumpToPreview = (phase: DemoPhase) => {
     if (!previewActive) return;
     setView(phase);
@@ -252,22 +381,73 @@ export default function DetectiveRunner({
       setAccusation(initialAccusation(compiledCase, phase, true));
       setSupportRefs([]);
     }
+    const url = new URL(window.location.href);
+    url.searchParams.set("demo", phase);
+    url.searchParams.delete("view");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${url.pathname}${url.search}${url.hash}`,
+    );
   };
 
   const changeCase = (caseId: string) => {
+    if (caseId === activeCaseId) return;
+
+    if (previewMode) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("demo");
+      url.searchParams.set("case", caseId);
+      url.searchParams.set("view", "briefing");
+      window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+      return;
+    }
+
+    if (!persistence.prepareCaseChange()) return;
+
     const nextCompiled = resolveCase(caseId);
     const nextDefinition = nextCompiled.definition;
     setActiveCaseId(caseId);
     setView("briefing");
-    setState(createInitialState(nextCompiled));
     setSelectedLocationId(nextDefinition.entryLocationIds[0] ?? "");
     setSelectedPersonId(
       nextDefinition.persons.find((person) => person.role === "suspect")?.id ?? "",
     );
-    setAccusation(initialAccusation(nextCompiled, "briefing", false));
+    setAccusation(accusationFromState(createInitialState(nextCompiled)));
     setSupportRefs([]);
-    setToast({ kind: "info", message: `${nextDefinition.meta.title} 사건 파일을 열었습니다.` });
-    commandSequence.current = 0;
+    setResetDialogOpen(false);
+    setToast({
+      kind: "info",
+      message: `${nextDefinition.meta.title} 사건 파일을 확인하고 있습니다.`,
+    });
+    syncUrl(caseId, "briefing");
+  };
+
+  const closeResetDialog = () => {
+    setResetDialogOpen(false);
+    window.requestAnimationFrame(() => {
+      const trigger = resetTriggerRef.current;
+      if (trigger?.isConnected) trigger.focus();
+      else topResetButtonRef.current?.focus();
+    });
+  };
+
+  const openResetDialog = (event: React.MouseEvent<HTMLButtonElement>) => {
+    resetTriggerRef.current = event.currentTarget;
+    setResetDialogOpen(true);
+  };
+
+  const resetCurrentCase = () => {
+    if (previewMode) return;
+    const freshState = createInitialState(compiledCase);
+    const persistentRecordCleared = persistence.reset(freshState);
+    applyInvestigationState(freshState);
+    setView("briefing");
+    closeResetDialog();
+    if (persistentRecordCleared) {
+      setToast({ kind: "success", message: "이 사건의 조사 기록을 초기화했습니다." });
+    }
+    syncUrl(activeCaseId, "briefing");
   };
 
   const renderBriefing = () => (
@@ -338,7 +518,7 @@ export default function DetectiveRunner({
               { type: "VisitLocation", locationId: definition.entryLocationIds[0] ?? "" },
               `${definition.locations[0]?.name ?? "사건 현장"}에 도착했습니다.`,
             );
-            setView("scene");
+            changeView("scene");
           }}
         >
           수사 시작 <span aria-hidden="true">→</span>
@@ -399,7 +579,7 @@ export default function DetectiveRunner({
           </div>
           <div className="scene-actions">
             <span className="status-pill">증거 {state.collectedEvidenceIds.length}/{definition.evidence.length}</span>
-            <button className="button ghost" type="button" onClick={() => setView("interview")}>심문실로 →</button>
+            <button className="button ghost" type="button" onClick={() => changeView("interview")}>심문실로 →</button>
           </div>
         </header>
 
@@ -543,7 +723,7 @@ export default function DetectiveRunner({
       <section className="webtoon-stage interview-episode">
         <header className="scene-header comic-section-header">
           <div><p className="eyebrow">CHAPTER 03, 진술 {state.obtainedStatementIds.length}/{definition.statements.length}</p><h1>용의자 심문</h1><p className="scene-subtitle">대사를 읽고 질문을 선택하세요. 흔들리는 진술은 다음 컷에서 모순이 됩니다.</p></div>
-          <div className="scene-actions"><button className="button ghost" type="button" onClick={() => setView("board")}>추리 보드로 →</button></div>
+          <div className="scene-actions"><button className="button ghost" type="button" onClick={() => changeView("board")}>추리 보드로 →</button></div>
         </header>
         <div className="interview-layout">
           <aside className="person-list panel">
@@ -641,7 +821,7 @@ export default function DetectiveRunner({
     <section>
       <header className="scene-header">
         <div><p className="eyebrow">추리 보드, 모순 {state.identifiedContradictionIds.length}/{definition.contradictions.length}</p><h1>진술과 기록을 연결하라</h1><p className="scene-subtitle">양쪽 출처가 모두 확보된 연결만 모순으로 확정할 수 있습니다.</p></div>
-        <div className="scene-actions"><button className="button ghost" type="button" onClick={() => setView("accusation")}>최종 고발로 →</button></div>
+        <div className="scene-actions"><button className="button ghost" type="button" onClick={() => changeView("accusation")}>최종 고발로 →</button></div>
       </header>
       <div className="board-summary panel">
         <div><span>핵심 모순</span><strong>{definition.contradictions.filter((item) => item.materiality === "core" && state.identifiedContradictionIds.includes(item.id)).length}<small>/{definition.contradictions.filter((item) => item.materiality === "core").length}</small></strong></div>
@@ -787,7 +967,36 @@ export default function DetectiveRunner({
         </div>
         <div className="topbar-actions">
           <span className="project-badge">{previewActive ? "PREVIEW MODE" : "PROTOTYPE"}</span>
-          <span className="autosave" title="새로고침하면 진행 상태가 초기화됩니다."><i /> 현재 탭에서만 유지</span>
+          <span
+            className={`autosave storage-${persistenceStatus}`}
+            role="status"
+            aria-live="polite"
+            title={persistenceTitle(persistenceStatus)}
+          >
+            <i /> {persistenceLabel(persistenceStatus)}
+          </span>
+          {!previewMode && (
+            <button
+              ref={topResetButtonRef}
+              type="button"
+              className="progress-reset"
+              disabled={persistenceStatus === "restoring"}
+              onClick={openResetDialog}
+              aria-label={`${definition.meta.title} 진행 기록 초기화`}
+            >
+              진행 초기화
+            </button>
+          )}
+          {!previewMode && persistenceStatus === "unavailable" && (
+            <button
+              type="button"
+              className="progress-reset persistence-retry"
+              onClick={persistence.retrySave}
+              title="현재 탭의 진행을 버리지 않고 저장소 상태를 다시 확인합니다."
+            >
+              저장 다시 시도
+            </button>
+          )}
           {previewActive && (
             <div className="demo-switcher" aria-label="캡처용 장면 프리뷰">
               {views.map((item) => (
@@ -806,11 +1015,68 @@ export default function DetectiveRunner({
         </div>
       </header>
       <div className="progress-strip"><span style={{ width: `${progress}%` }} /></div>
+      {persistenceStatus === "restoring" ? (
+        <section className="storage-state" role="status" aria-live="polite">
+          <p className="eyebrow">LOCAL SAVE, VERIFYING</p>
+          <h1>저장된 조사 기록을 확인하고 있습니다.</h1>
+          <p>검증이 끝나기 전에는 빈 사건 상태를 저장하지 않습니다.</p>
+        </section>
+      ) : persistenceStatus === "invalid" ? (
+        <section className="storage-state storage-recovery" role="alert">
+          <p className="eyebrow">LOCAL SAVE, RECOVERY REQUIRED</p>
+          <h1>이 사건의 저장 기록을 읽을 수 없습니다.</h1>
+          <p>
+            손상되었거나 현재 사건 리비전과 맞지 않는 기록은 자동으로 덮어쓰지
+            않습니다. 다시 확인하거나 이 사건 기록만 삭제한 뒤 처음부터 시작할 수
+            있습니다.
+          </p>
+          <small>{persistenceError?.code ?? "INVALID_SAVE_DATA"}</small>
+          <div className="storage-actions">
+            <button className="button ghost" type="button" onClick={persistence.retry}>
+              다시 확인
+            </button>
+            <button className="button danger" type="button" onClick={resetCurrentCase}>
+              기록 삭제 후 처음부터
+            </button>
+          </div>
+          <p className="storage-hint">다른 사건은 상단 사건 선택기에서 열 수 있습니다.</p>
+        </section>
+      ) : persistenceStatus === "conflict" ? (
+        <section className="storage-state storage-conflict" role="alert">
+          <p className="eyebrow">LOCAL SAVE, CONFLICT</p>
+          <h1>다른 탭에서 이 사건의 조사 기록이 바뀌었습니다.</h1>
+          <p>
+            현재 탭은 자동 저장을 멈췄습니다. 다른 탭의 기록을 불러오거나 현재 탭의
+            기록으로 명시적으로 덮어쓸 수 있습니다.
+          </p>
+          {persistenceError && <small>{persistenceError.code}</small>}
+          <div className="storage-actions">
+            <button
+              className="button ghost"
+              type="button"
+              disabled={!persistence.canLoadOtherTab}
+              onClick={persistence.loadOtherTab}
+            >
+              다른 탭 기록 불러오기
+            </button>
+            <button
+              className="button danger"
+              type="button"
+              onClick={persistence.overwriteWithCurrentTab}
+            >
+              현재 탭 기록 덮어쓰기
+            </button>
+          </div>
+          <p className="storage-hint">
+            충돌을 해결하기 전에는 이 탭에서 사건을 전환하지 않습니다.
+          </p>
+        </section>
+      ) : (
       <div className="game-body">
         <nav className="sidebar" aria-label="수사 단계">
           <div className="nav-rail" />
           {views.map((item) => (
-            <button type="button" key={item.id} className={`nav-button ${view === item.id ? "active" : ""}`} onClick={() => setView(item.id)}>
+            <button type="button" key={item.id} className={`nav-button ${view === item.id ? "active" : ""}`} onClick={() => changeView(item.id)}>
               <span className="nav-icon"><Glyph name={item.id} /></span><span className="nav-copy"><small>{item.number}. {item.description}</small><strong>{item.label}</strong></span><span className="nav-arrow">›</span>
             </button>
           ))}
@@ -828,8 +1094,13 @@ export default function DetectiveRunner({
           {view === "accusation" && renderAccusation()}
         </div>
       </div>
+      )}
       {toast && <button type="button" className={`toast ${toast.kind}`} onClick={() => setToast(null)}><span>{toast.kind === "error" ? "!" : toast.kind === "success" ? "✓" : "i"}</span>{toast.message}</button>}
-      {state.accusationResult && (
+      {state.accusationResult &&
+        !resetDialogOpen &&
+        persistenceStatus !== "restoring" &&
+        persistenceStatus !== "invalid" &&
+        persistenceStatus !== "conflict" && (
         <div className="result-modal" role="dialog" aria-modal="true" aria-labelledby="result-title">
           <div className={`result-card ${state.accusationResult.solved ? "solved" : "failed"}`}>
             <p className="eyebrow">CASE CLOSED, 판정 완료</p>
@@ -838,7 +1109,27 @@ export default function DetectiveRunner({
             <p>{state.accusationResult.solved ? "모든 핵심 연결이 확보되었습니다. 고발 내용과 제출 근거가 사건의 진상을 입증합니다." : "지목과 근거 사이에 아직 설명되지 않은 틈이 있습니다."}</p>
             <div className="score-ring"><strong>{state.accusationResult.score}</strong><span>/ {state.accusationResult.maxScore}</span></div>
             <div className="result-stats"><span>범인 <b>{state.accusationResult.correctSlots.suspect ? "✓" : "×"}</b></span><span>수단 <b>{state.accusationResult.correctSlots.method ? "✓" : "×"}</b></span><span>시각 <b>{state.accusationResult.correctSlots.time ? "✓" : "×"}</b></span><span>동기 <b>{state.accusationResult.correctSlots.motive ? "✓" : "×"}</b></span></div>
-            <button className="button primary" type="button" onClick={() => previewActive ? jumpToPreview("accusation") : changeCase(activeCaseId)}>{previewActive ? "보고서 프리뷰로 돌아가기" : "사건 다시 시작"}</button>
+            <button className="button primary" type="button" onClick={(event) => previewActive ? jumpToPreview("accusation") : openResetDialog(event)}>{previewActive ? "보고서 프리뷰로 돌아가기" : "사건 다시 시작"}</button>
+          </div>
+        </div>
+      )}
+      {resetDialogOpen && !previewMode && (
+        <div className="result-modal reset-confirmation" role="dialog" aria-modal="true" aria-labelledby="reset-title" aria-describedby="reset-description">
+          <div className="result-card">
+            <p className="eyebrow">RESET LOCAL PROGRESS</p>
+            <h2 id="reset-title">이 사건을 처음부터 시작할까요?</h2>
+            <p id="reset-description">
+              <strong>{definition.meta.title}</strong>의 이 브라우저 저장 기록만 삭제합니다.
+              다른 사건의 진행 기록은 유지됩니다.
+            </p>
+            <div className="reset-actions">
+              <button className="button ghost" type="button" autoFocus onClick={closeResetDialog}>
+                취소
+              </button>
+              <button className="button danger" type="button" onClick={resetCurrentCase}>
+                기록 삭제 후 처음부터
+              </button>
+            </div>
           </div>
         </div>
       )}

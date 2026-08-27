@@ -5,7 +5,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   caseLibrary,
   compileCase,
-  conditionMet,
   createInitialState,
   execute,
   type CompiledCase,
@@ -36,6 +35,9 @@ import {
   ResetConfirmationDialog,
 } from "./components/CaseDialogs";
 import { PersistenceBlockingState } from "./components/PersistenceBlockingState";
+import { SceneEpisode } from "./components/SceneEpisode";
+import { InterviewEpisode } from "./components/InterviewEpisode";
+import { InvestigationGlyph as Glyph } from "./components/InvestigationGlyph";
 
 type CommandInput = InvestigationCommand extends infer Command
   ? Command extends { commandId: string }
@@ -73,24 +75,6 @@ const views: Array<{
   { id: "board", number: "04", label: "추리 보드", description: "모순 연결" },
   { id: "accusation", number: "05", label: "최종 고발", description: "사건 종결" },
 ];
-
-function Glyph({ name }: { name: DemoPhase | "pin" | "evidence" | "lock" }) {
-  const paths: Record<string, React.ReactNode> = {
-    briefing: <path d="M7 3.5h7l3 3V20.5H7zM14 3.5v3h3M10 11h4M10 14.5h4" />,
-    scene: <path d="M4 19.5l5.7-5.7M14 4.5a5.5 5.5 0 11-3.9 1.6A5.5 5.5 0 0114 4.5z" />,
-    interview: <path d="M5 6.5h14v9H11l-4 3v-3H5zM9 10h6M9 12.8h4" />,
-    board: <path d="M6 7l5-3 7 3-2 6 2 6H8l-2-6zM11 4l2 9m-7 0h10" />,
-    accusation: <path d="M5 19.5h14M8 17V8m8 9V8M6 8h12L12 3zM4 21h16" />,
-    pin: <path d="M12 21s6-5.3 6-11a6 6 0 10-12 0c0 5.7 6 11 6 11zM12 7.5a2.5 2.5 0 110 5 2.5 2.5 0 010-5z" />,
-    evidence: <path d="M7 3.5h10v17H7zM9.5 8h5M9.5 11.5h5M9.5 15h3" />,
-    lock: <path d="M7 10h10v9H7zM9 10V7a3 3 0 016 0v3M12 13.5v2" />,
-  };
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" className="glyph">
-      {paths[name]}
-    </svg>
-  );
-}
 
 function includesSupport(references: SupportRef[], candidate: SupportRef): boolean {
   return references.some(
@@ -388,9 +372,6 @@ export default function DetectiveRunner({
     return Math.round((current / total) * 100);
   }, [definition, state]);
 
-  const selectedLocation = compiledCase.indexes.locations.get(selectedLocationId);
-  const selectedPerson = compiledCase.indexes.persons.get(selectedPersonId);
-
   const factLabel = (reference: FactRef | SupportRef): string => {
     if (reference.kind === "finding") {
       return compiledCase.indexes.findings.get(reference.id)?.label ?? reference.id;
@@ -605,260 +586,57 @@ export default function DetectiveRunner({
     />
   );
 
-  const renderScene = () => {
-    const actions = definition.actions.filter(
-      (action) => action.locationId === selectedLocationId,
-    );
-    const evidence = definition.evidence.filter(
-      (item) => item.locationId === selectedLocationId,
-    );
-    return (
-      <section className="webtoon-stage scene-episode">
-        <header className="scene-header comic-section-header">
-          <div>
-            <p className="eyebrow">CHAPTER 02, 현장 조사</p>
-            <h1>{selectedLocation?.name ?? "조사 구역"}</h1>
-            <p className="scene-subtitle">{selectedLocation?.description}</p>
-          </div>
-          <div className="scene-actions">
-            <span className="status-pill">증거 {state.collectedEvidenceIds.length}/{definition.evidence.length}</span>
-            <button className="button ghost" type="button" onClick={() => changeView("interview")}>심문실로 →</button>
-          </div>
-        </header>
+  const renderScene = () => (
+    <SceneEpisode
+      compiledCase={compiledCase}
+      state={state}
+      selectedLocationId={selectedLocationId}
+      onSelectLocation={(locationId) => {
+        setSelectedLocationId(locationId);
+        if (state.visitedLocationIds.includes(locationId)) return;
+        const location = compiledCase.indexes.locations.get(locationId);
+        run(
+          { type: "VisitLocation", locationId },
+          `${location?.name ?? "조사 구역"} 조사를 시작합니다.`,
+        );
+      }}
+      onOpenInterview={() => changeView("interview")}
+      onPerformAction={(actionId, actionLabel) =>
+        run(
+          { type: "PerformAction", actionId },
+          `${actionLabel}: 새 자료를 확인했습니다.`,
+        )
+      }
+      onCollectEvidence={(evidenceId, evidenceName) =>
+        run(
+          { type: "CollectEvidence", evidenceId },
+          `${evidenceName}을 증거 보관함에 등록했습니다.`,
+        )
+      }
+      onAnalyzeEvidence={(analysisId, analysisLabel) =>
+        run(
+          { type: "AnalyzeEvidence", analysisId },
+          `${analysisLabel}을 완료했습니다.`,
+        )
+      }
+    />
+  );
 
-        <div className="toon-panel scene-opening-panel">
-          <div className="scene-reconstruction" aria-label="기록실 현장 재구성 컷">
-            <span className="scene-window" />
-            <span className="scene-shelf left" />
-            <span className="scene-shelf right" />
-            <span className="scene-table" />
-            <span className="evidence-marker scene-a">A</span>
-            <span className="evidence-marker scene-b">B</span>
-          </div>
-          <Image className="scene-detective" src="/characters/lead-detective-thinking.png" alt="현장을 살피는 탐정" width={320} height={320} loading="eager" />
-          <div className="speech-bubble scene-bubble">
-            <strong>탐정</strong>
-            <p>보이는 것부터 믿지 마.<br />기록은 거짓말하지 않으니까.</p>
-          </div>
-          <span className="reconstruction-label">현장 재구성, 20:30</span>
-          <span className="panel-number light">03</span>
-        </div>
-
-        <div className="investigation-layout">
-          <aside className="location-list panel">
-            <p className="panel-label">조사 구역</p>
-            {definition.locations.map((location, index) => {
-              const visitedLocation = state.visitedLocationIds.includes(location.id);
-              const available = conditionMet(state, location.requires);
-              return (
-                <button
-                  type="button"
-                  key={location.id}
-                  className={`location-item ${selectedLocationId === location.id ? "active" : ""}`}
-                  disabled={!available}
-                  onClick={() => {
-                    setSelectedLocationId(location.id);
-                    if (!visitedLocation) {
-                      run({ type: "VisitLocation", locationId: location.id }, `${location.name} 조사를 시작합니다.`);
-                    }
-                  }}
-                >
-                  <span className="location-index">0{index + 1}</span>
-                  <span><strong>{location.name}</strong><small>{visitedLocation ? "조사 가능" : available ? "미방문" : "잠김"}</small></span>
-                  <span className={`location-dot ${visitedLocation ? "done" : ""}`} />
-                </button>
-              );
-            })}
-          </aside>
-
-          <div className="scene-workspace">
-            <div className="panel action-panel">
-              <div className="panel-heading">
-                <div><p className="panel-label">조사 행동</p><h2>무엇을 확인할까?</h2></div>
-                <span>{actions.filter((action) => state.performedActionIds.includes(action.id)).length}/{actions.length}</span>
-              </div>
-              <div className="action-grid">
-                {actions.map((action) => {
-                  const done = state.performedActionIds.includes(action.id);
-                  const available =
-                    state.visitedLocationIds.includes(action.locationId) &&
-                    conditionMet(state, action.requires);
-                  const reveals = definition.evidence.filter(
-                    (item) => item.discoveryActionId === action.id,
-                  ).length;
-                  return (
-                    <article key={action.id} className={`action-card ${done ? "acquired" : ""} ${!available ? "locked" : ""}`}>
-                      <div className="card-icon"><Glyph name={available ? "scene" : "lock"} /></div>
-                      <div className="card-copy">
-                        <h3>{action.label}</h3><p>{action.description}</p>
-                        <small>{done ? "조사 완료" : available ? `관련 자료 ${reveals}건` : "추가 단서 필요"}</small>
-                      </div>
-                      <button
-                        type="button"
-                        className="icon-button"
-                        disabled={done || !available}
-                        aria-label={`${action.label} 실행`}
-                        onClick={() => run({ type: "PerformAction", actionId: action.id }, `${action.label}: 새 자료를 확인했습니다.`)}
-                      >{done ? "✓" : "→"}</button>
-                    </article>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="panel evidence-panel">
-              <div className="panel-heading">
-                <div><p className="panel-label">증거 보관함</p><h2>발견된 자료</h2></div>
-                <span className="chain-label">CHAIN OF CUSTODY</span>
-              </div>
-              <div className="evidence-grid">
-                {evidence.map((item, index) => {
-                  const discovered = state.discoveredEvidenceIds.includes(item.id);
-                  const collectedEvidence = state.collectedEvidenceIds.includes(item.id);
-                  const analysis = definition.analyses.find((entry) => entry.evidenceId === item.id);
-                  const analyzedEvidence = analysis
-                    ? state.completedAnalysisIds.includes(analysis.id)
-                    : false;
-                  const canAnalyze = Boolean(
-                    analysis && collectedEvidence && conditionMet(state, analysis.requires),
-                  );
-                  return (
-                    <article key={item.id} className={`evidence-card ${collectedEvidence ? "acquired" : ""} ${!discovered ? "locked" : ""}`}>
-                      <div className="evidence-number">E-{String(index + 1).padStart(2, "0")}</div>
-                      <div className="evidence-icon"><Glyph name={discovered ? "evidence" : "lock"} /></div>
-                      <h3>{discovered ? item.name : "미확인 자료"}</h3>
-                      <p>{discovered ? item.description : "현장 조사를 진행하면 확인할 수 있습니다."}</p>
-                      <div className="evidence-footer">
-                        <span>{analyzedEvidence ? "분석 완료" : collectedEvidence ? "수집 완료" : discovered ? "발견" : "잠김"}</span>
-                        {discovered && !collectedEvidence && (
-                          <button type="button" onClick={() => run({ type: "CollectEvidence", evidenceId: item.id }, `${item.name}을 증거 보관함에 등록했습니다.`)}>수집</button>
-                        )}
-                        {collectedEvidence && analysis && !analyzedEvidence && (
-                          <button type="button" disabled={!canAnalyze} onClick={() => run({ type: "AnalyzeEvidence", analysisId: analysis.id }, `${analysis.label}을 완료했습니다.`)}>분석</button>
-                        )}
-                        {analyzedEvidence && <b aria-label="완료">✓</b>}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-    );
-  };
-
-  const renderInterview = () => {
-    const suspects = definition.persons.filter((person) => person.role === "suspect");
-    const topicIds = Array.from(
-      new Set(
-        definition.interviewRules
-          .filter((rule) => rule.personId === selectedPersonId)
-          .map((rule) => rule.topicId),
-      ),
-    );
-    const statements = state.obtainedStatementIds
-      .map((id) => compiledCase.indexes.statements.get(id))
-      .filter((statement) => statement?.personId === selectedPersonId);
-    const latestStatement = statements.at(-1);
-    return (
-      <section className="webtoon-stage interview-episode">
-        <header className="scene-header comic-section-header">
-          <div><p className="eyebrow">CHAPTER 03, 진술 {state.obtainedStatementIds.length}/{definition.statements.length}</p><h1>용의자 심문</h1><p className="scene-subtitle">대사를 읽고 질문을 선택하세요. 흔들리는 진술은 다음 컷에서 모순이 됩니다.</p></div>
-          <div className="scene-actions"><button className="button ghost" type="button" onClick={() => changeView("board")}>추리 보드로 →</button></div>
-        </header>
-        <div className="interview-layout">
-          <aside className="person-list panel">
-            <p className="panel-label">조사 대상</p>
-            {suspects.map((person, index) => {
-              const count = state.obtainedStatementIds.filter(
-                (id) => compiledCase.indexes.statements.get(id)?.personId === person.id,
-              ).length;
-              return (
-                <button type="button" key={person.id} className={`person-card ${selectedPersonId === person.id ? "active" : ""}`} onClick={() => setSelectedPersonId(person.id)}>
-                  <span className="portrait-placeholder">{person.name.slice(0, 1)}</span>
-                  <span><small>용의자 0{index + 1}</small><strong>{person.name}</strong><em>{person.description.split(".")[0]}</em></span>
-                  <b>{count}</b>
-                </button>
-              );
-            })}
-          </aside>
-          <div className="interview-room panel comic-interview-room">
-            <div className="toon-panel interrogation-cut">
-              <div className="suspect-figure" aria-label={`${selectedPerson?.name ?? "용의자"} 실루엣`}>
-                <span>{selectedPerson?.name.slice(0, 1)}</span>
-              </div>
-              <div className="suspect-caption">
-                <small>용의자, 진술 중</small>
-                <strong>{selectedPerson?.name}</strong>
-                <p>{selectedPerson?.description.split(".")[0]}</p>
-              </div>
-              <div className="speech-bubble suspect-bubble">
-                <p>{latestStatement?.text ?? "무엇이든 물어보세요. 숨길 것은 없습니다."}</p>
-              </div>
-              <Image className="interview-detective" src="/characters/lead-detective-interviewing.png" alt="진술을 듣는 탐정" width={320} height={320} loading="eager" />
-              <span className="recording"><i /> REC 00:{String(statements.length * 7 + 12).padStart(2, "0")}</span>
-              <span className="panel-number light">04</span>
-            </div>
-            <div className="dialogue-stack">
-              {statements.length === 0 ? (
-                <div className="empty-dialogue"><Glyph name="interview" /><p>아직 기록된 진술이 없습니다.<br />아래 질문 주제부터 선택하세요.</p></div>
-              ) : (
-                statements.slice(-3).map((statement, index) => statement && (
-                  <article className="dialogue-card" key={statement.id}>
-                    <span className="quote-mark">“</span><p>{statement.text}</p>
-                    <footer><span>{selectedPerson?.name}</span><time>진술 #{String(statements.length - Math.min(3, statements.length) + index + 1).padStart(2, "0")}</time></footer>
-                  </article>
-                ))
-              )}
-            </div>
-            <div className="topic-drawer">
-              <div className="panel-heading"><div><p className="panel-label">질문 카드</p><h3>확인할 주제</h3></div><span>{topicIds.length}개</span></div>
-              <div className="topic-grid">
-                {topicIds.map((topicId) => {
-                  const topic = compiledCase.indexes.topics.get(topicId);
-                  const rules = definition.interviewRules.filter((rule) => rule.personId === selectedPersonId && rule.topicId === topicId);
-                  const obtainedTopic = rules.some((rule) => state.obtainedStatementIds.includes(rule.statementId));
-                  const matchedRule = [...rules]
-                    .filter((rule) => conditionMet(state, rule.requires))
-                    .sort((left, right) => right.priority - left.priority)[0];
-                  const hasNewResponse = obtainedTopic && Boolean(
-                    matchedRule && !state.obtainedStatementIds.includes(matchedRule.statementId),
-                  );
-                  return (
-                    <button
-                      type="button"
-                      key={topicId}
-                      className={hasNewResponse ? "reask-ready" : obtainedTopic ? "asked" : ""}
-                      title={hasNewResponse ? "새 증거를 바탕으로 다시 물을 수 있습니다." : undefined}
-                      onClick={() => run(
-                        { type: "AskQuestion", personId: selectedPersonId, topicId },
-                        hasNewResponse
-                          ? `${topic?.label ?? "질문"}: 진술이 바뀌었습니다.`
-                          : obtainedTopic
-                            ? "진술을 다시 확인했습니다."
-                            : `${topic?.label ?? "질문"}에 관한 진술을 확보했습니다.`,
-                      )}
-                    >
-                      <span>{hasNewResponse ? "!" : obtainedTopic ? "✓" : "+"}</span>{topic?.label ?? topicId}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-          <aside className="statement-ledger panel">
-            <p className="panel-label">진술 분석</p><h3>확보된 명제</h3>
-            {statements.map((statement) => statement && (
-              <div className="ledger-entry" key={statement.id}><span>{statement.content.kind === "claim" ? (statement.content.polarity === "affirm" ? "주장" : "부인") : "회피"}</span><p>{statement.text}</p></div>
-            ))}
-            {statements.length === 0 && <p className="muted">질문을 시작하면 진술이 이곳에 정리됩니다.</p>}
-          </aside>
-        </div>
-      </section>
-    );
-  };
+  const renderInterview = () => (
+    <InterviewEpisode
+      compiledCase={compiledCase}
+      state={state}
+      selectedPersonId={selectedPersonId}
+      onSelectPerson={setSelectedPersonId}
+      onOpenBoard={() => changeView("board")}
+      onAskQuestion={(personId, topicId, successMessage) =>
+        run(
+          { type: "AskQuestion", personId, topicId },
+          successMessage,
+        )
+      }
+    />
+  );
 
   const renderBoard = () => (
     <section>

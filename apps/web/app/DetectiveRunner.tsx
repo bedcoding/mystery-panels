@@ -22,6 +22,7 @@ import {
   useInvestigationPersistence,
   type PersistenceStatus,
 } from "../lib/use-investigation-persistence";
+import { useAccusationDraftPersistence } from "../lib/use-accusation-draft-persistence";
 import {
   buildGameHref,
   resolveGameRoute,
@@ -160,7 +161,7 @@ function persistenceTitle(status: PersistenceStatus): string {
   if (status === "conflict") {
     return "다른 탭에서 바뀐 기록을 확인한 뒤 저장 방향을 선택해야 합니다.";
   }
-  return "사건별 조사 이벤트를 이 브라우저에 저장합니다. 계정 간 동기화는 지원하지 않습니다.";
+  return "사건별 조사 이벤트와 제출 전 고발 초안을 이 브라우저에 저장합니다. 계정 간 동기화는 지원하지 않습니다.";
 }
 
 function nextUiCommandId(): string {
@@ -234,6 +235,21 @@ export default function DetectiveRunner({
   const resetTriggerRef = useRef<HTMLButtonElement | null>(null);
   const topResetButtonRef = useRef<HTMLButtonElement | null>(null);
   const casePickerRef = useRef<HTMLSelectElement | null>(null);
+  const {
+    status: accusationDraftStatus,
+    restore: restoreAccusationDraft,
+    save: saveAccusationDraft,
+    clear: clearAccusationDraft,
+    retire: retireAccusationDraft,
+    retry: retryAccusationDraft,
+    prepareCaseChange: prepareAccusationDraftCaseChange,
+    loadOtherTab: loadOtherAccusationDraft,
+    overwriteWithCurrentTab: overwriteAccusationDraft,
+    canLoadOtherTab: canLoadOtherAccusationDraft,
+  } = useAccusationDraftPersistence({
+    previewMode,
+    onNotice: setToast,
+  });
 
   const dismissResultDialog = useCallback(() => {
     setResultDialogDismissed(true);
@@ -247,7 +263,10 @@ export default function DetectiveRunner({
   }, []);
 
   const applyInvestigationState = useCallback(
-    (restoredState: InvestigationState) => {
+    (restoredState: InvestigationState, restoreDraft = true) => {
+      const restoredDraft = restoreDraft
+        ? restoreAccusationDraft(compiledCase, restoredState)
+        : null;
       setState(restoredState);
       setSelectedLocationId(
         restoredState.visitedLocationIds.at(-1) ??
@@ -257,9 +276,13 @@ export default function DetectiveRunner({
       setSelectedPersonId(
         definition.persons.find((person) => person.role === "suspect")?.id ?? "",
       );
-      setAccusation(accusationFromState(restoredState));
+      setAccusation(
+        restoredDraft?.accusation ?? accusationFromState(restoredState),
+      );
       setSupportRefs(
-        restoredState.accusation
+        restoredDraft
+          ? restoredDraft.supportRefs.map((reference) => ({ ...reference }))
+          : restoredState.accusation
           ? restoredState.accusation.supportRefs.map((reference) => ({
               ...reference,
             }))
@@ -267,7 +290,7 @@ export default function DetectiveRunner({
       );
       setResultDialogDismissed(false);
     },
-    [definition],
+    [compiledCase, definition, restoreAccusationDraft],
   );
 
   const persistence = useInvestigationPersistence({
@@ -279,6 +302,17 @@ export default function DetectiveRunner({
   });
   const persistenceStatus = persistence.status;
   const persistenceError = persistence.error;
+  const displayedPersistenceStatus: PersistenceStatus =
+    persistenceStatus === "restoring" ||
+    persistenceStatus === "invalid" ||
+    persistenceStatus === "conflict"
+      ? persistenceStatus
+      : accusationDraftStatus === "conflict"
+        ? "conflict"
+        : persistenceStatus === "unavailable" ||
+            accusationDraftStatus === "unavailable"
+          ? "unavailable"
+          : persistenceStatus;
   const resultDialogOpen = Boolean(
     state.accusationResult &&
       !resultDialogDismissed &&
@@ -308,11 +342,19 @@ export default function DetectiveRunner({
     const persistenceResult = persistence.persistBeforeStateChange(
       result.value.state,
     );
+    let accusationDraftCleared = true;
     if (fullCommand.type === "SubmitAccusation") {
       setResultDialogDismissed(false);
+      if (
+        persistenceResult === "saved" ||
+        persistenceResult === "unchanged"
+      ) {
+        accusationDraftCleared = retireAccusationDraft(compiledCase);
+      }
     }
     setState(result.value.state);
     if (
+      accusationDraftCleared &&
       persistenceResult !== "unavailable" &&
       persistenceResult !== "conflict"
     ) {
@@ -413,6 +455,7 @@ export default function DetectiveRunner({
       return;
     }
 
+    if (!prepareAccusationDraftCaseChange()) return;
     if (!persistence.prepareCaseChange()) return;
 
     const nextRoute = transitionGameRoute(
@@ -455,7 +498,10 @@ export default function DetectiveRunner({
         return;
       }
 
-      if (!persistence.prepareCaseChange()) {
+      if (
+        !prepareAccusationDraftCaseChange() ||
+        !persistence.prepareCaseChange()
+      ) {
         // The traversal already moved onto the requested entry. Push the active
         // route back on top so the requested entry remains available after the
         // storage conflict is resolved.
@@ -491,7 +537,13 @@ export default function DetectiveRunner({
 
     window.addEventListener("popstate", restoreRouteFromHistory);
     return () => window.removeEventListener("popstate", restoreRouteFromHistory);
-  }, [activeCaseId, persistence.prepareCaseChange, previewMode, view]);
+  }, [
+    activeCaseId,
+    persistence.prepareCaseChange,
+    prepareAccusationDraftCaseChange,
+    previewMode,
+    view,
+  ]);
 
   useEffect(() => {
     if (previewMode) return;
@@ -524,14 +576,15 @@ export default function DetectiveRunner({
     if (previewMode) return;
     const freshState = createInitialState(compiledCase);
     const persistentRecordCleared = persistence.reset(freshState);
-    applyInvestigationState(freshState);
+    const accusationDraftCleared = clearAccusationDraft(compiledCase);
+    applyInvestigationState(freshState, false);
     const nextRoute = transitionGameRoute(
       { caseId: activeCaseId, view },
       { type: "reset-case" },
     );
     setView(nextRoute.view);
     closeResetDialog();
-    if (persistentRecordCleared) {
+    if (persistentRecordCleared && accusationDraftCleared) {
       setToast({ kind: "success", message: "이 사건의 조사 기록을 초기화했습니다." });
     }
     syncUrl(nextRoute, "replace");
@@ -640,6 +693,73 @@ export default function DetectiveRunner({
       return;
     }
     setSupportRefs(result.refs);
+    saveAccusationDraft(compiledCase, state, {
+      accusation,
+      supportRefs: result.refs,
+    });
+  };
+
+  const selectAccusationOption = (
+    field: keyof typeof accusation,
+    optionId: string,
+  ) => {
+    const nextAccusation = { ...accusation, [field]: optionId };
+    setAccusation(nextAccusation);
+    saveAccusationDraft(compiledCase, state, {
+      accusation: nextAccusation,
+      supportRefs,
+    });
+  };
+
+  const retryCurrentStorage = () => {
+    const investigationReady =
+      persistenceStatus !== "unavailable" || persistence.retrySave();
+    const draftReady =
+      accusationDraftStatus !== "unavailable" ||
+      (state.status !== "investigating" || state.accusation !== null
+        ? retireAccusationDraft(compiledCase)
+        : retryAccusationDraft(compiledCase, state, {
+            accusation,
+            supportRefs,
+          }));
+    if (investigationReady && draftReady) {
+      setToast({
+        kind: "success",
+        message: "현재 탭의 조사 기록과 고발 초안을 다시 저장했습니다.",
+      });
+    }
+  };
+
+  const loadOtherTabAccusationDraft = () => {
+    const draft = loadOtherAccusationDraft(compiledCase, state);
+    if (draft === undefined) return;
+    setAccusation(draft?.accusation ?? accusationFromState(state));
+    setSupportRefs(
+      draft?.supportRefs.map((reference) => ({ ...reference })) ?? [],
+    );
+    setToast({ kind: "success", message: "다른 탭의 고발 초안을 불러왔습니다." });
+  };
+
+  const overwriteWithCurrentAccusationDraft = () => {
+    if (
+      !overwriteAccusationDraft(compiledCase, state, {
+        accusation,
+        supportRefs,
+      })
+    ) {
+      return;
+    }
+    setToast({
+      kind: "success",
+      message: "현재 탭의 고발 초안으로 저장소를 덮어썼습니다.",
+    });
+  };
+
+  const overwriteInvestigationWithCurrentTab = () => {
+    if (!persistence.overwriteWithCurrentTab()) return;
+    if (state.status !== "investigating" || state.accusation !== null) {
+      retireAccusationDraft(compiledCase);
+    }
   };
 
   const renderAccusation = () => (
@@ -649,9 +769,7 @@ export default function DetectiveRunner({
       progress={progress}
       accusation={accusation}
       supportRefs={supportRefs}
-      onSelectOption={(field, optionId) =>
-        setAccusation((current) => ({ ...current, [field]: optionId }))
-      }
+      onSelectOption={selectAccusationOption}
       onToggleSupport={toggleSupport}
       onSubmit={() =>
         run(
@@ -694,30 +812,30 @@ export default function DetectiveRunner({
         <div className="topbar-actions">
           <span className="project-badge">{previewActive ? "PREVIEW MODE" : "PROTOTYPE"}</span>
           <span
-            className={`autosave storage-${persistenceStatus}`}
+            className={`autosave storage-${displayedPersistenceStatus}`}
             role="status"
             aria-live="polite"
-            title={persistenceTitle(persistenceStatus)}
+            title={persistenceTitle(displayedPersistenceStatus)}
           >
-            <i /> {persistenceLabel(persistenceStatus)}
+            <i /> {persistenceLabel(displayedPersistenceStatus)}
           </span>
           {!previewMode && (
             <button
               ref={topResetButtonRef}
               type="button"
               className="progress-reset"
-              disabled={persistenceStatus === "restoring"}
+              disabled={displayedPersistenceStatus === "restoring"}
               onClick={openResetDialog}
               aria-label={`${definition.meta.title} 진행 기록 초기화`}
             >
               진행 초기화
             </button>
           )}
-          {!previewMode && persistenceStatus === "unavailable" && (
+          {!previewMode && displayedPersistenceStatus === "unavailable" && (
             <button
               type="button"
               className="progress-reset persistence-retry"
-              onClick={persistence.retrySave}
+              onClick={retryCurrentStorage}
               title="현재 탭의 진행을 버리지 않고 저장소 상태를 다시 확인합니다."
             >
               저장 다시 시도
@@ -756,7 +874,15 @@ export default function DetectiveRunner({
           errorCode={persistenceError?.code}
           canLoadOtherTab={persistence.canLoadOtherTab}
           onLoadOtherTab={persistence.loadOtherTab}
-          onOverwrite={persistence.overwriteWithCurrentTab}
+          onOverwrite={overwriteInvestigationWithCurrentTab}
+        />
+      ) : accusationDraftStatus === "conflict" ? (
+        <PersistenceBlockingState
+          status="conflict"
+          subject="accusation-draft"
+          canLoadOtherTab={canLoadOtherAccusationDraft}
+          onLoadOtherTab={loadOtherTabAccusationDraft}
+          onOverwrite={overwriteWithCurrentAccusationDraft}
         />
       ) : (
       <div className="game-body">

@@ -12,6 +12,7 @@ export type PersistenceBlockingStateProps =
     }
   | {
       status: "conflict";
+      subject?: "investigation" | "accusation-draft" | undefined;
       errorCode?: DomainErrorCode | undefined;
       canLoadOtherTab: boolean;
       onLoadOtherTab: () => void;
@@ -53,13 +54,18 @@ export function PersistenceBlockingState(props: PersistenceBlockingStateProps) {
     );
   }
 
+  const draftConflict = props.subject === "accusation-draft";
   return (
     <section className="storage-state storage-conflict" role="alert">
       <p className="eyebrow">LOCAL SAVE, CONFLICT</p>
-      <h1>다른 탭에서 이 사건의 조사 기록이 바뀌었습니다.</h1>
+      <h1>
+        다른 탭에서 이 사건의 {draftConflict ? "고발 초안" : "조사 기록"}이
+        바뀌었습니다.
+      </h1>
       <p>
-        현재 탭은 자동 저장을 멈췄습니다. 다른 탭의 기록을 불러오거나 현재 탭의 기록으로
-        명시적으로 덮어쓸 수 있습니다.
+        현재 탭은 자동 저장을 멈췄습니다. 다른 탭의
+        {draftConflict ? " 초안" : " 기록"}을 불러오거나 현재 탭의
+        {draftConflict ? " 초안" : " 기록"}으로 명시적으로 덮어쓸 수 있습니다.
       </p>
       {props.errorCode && <small>{props.errorCode}</small>}
       <div className="storage-actions">
@@ -69,10 +75,10 @@ export function PersistenceBlockingState(props: PersistenceBlockingStateProps) {
           disabled={!props.canLoadOtherTab}
           onClick={props.onLoadOtherTab}
         >
-          다른 탭 기록 불러오기
+          다른 탭 {draftConflict ? "초안" : "기록"} 불러오기
         </button>
         <button className="button danger" type="button" onClick={props.onOverwrite}>
-          현재 탭 기록 덮어쓰기
+          현재 탭 {draftConflict ? "초안" : "기록"} 덮어쓰기
         </button>
       </div>
       <p className="storage-hint">

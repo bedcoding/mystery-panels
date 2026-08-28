@@ -11,6 +11,7 @@
     "sourceMap": false
   },
   "include": [
+    "lib/accusation-draft-storage.ts",
     "lib/game-navigation.ts",
     "lib/investigation-storage.ts",
     "lib/investigation-view-model.ts",

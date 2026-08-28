@@ -10,7 +10,7 @@
     "prebuild": "npm run build -w @mystery-panels/domain",
     "build": "next build --webpack",
     "pretest:web": "npm run build -w @mystery-panels/domain",
-    "test:web": "tsc -p tsconfig.storage-test.json && node --test lib/investigation-storage.test.mjs lib/investigation-view-model.test.mjs lib/game-navigation.test.mjs",
+    "test:web": "tsc -p tsconfig.storage-test.json && node --test lib/accusation-draft-storage.test.mjs lib/investigation-storage.test.mjs lib/investigation-view-model.test.mjs lib/game-navigation.test.mjs",
     "typecheck": "npm run build -w @mystery-panels/domain && tsc --noEmit",
     "start": "next start --port 3300"
   },

@@ -1,5 +1,7 @@
 import {
   conditionMet,
+  hasAcquiredSupport,
+  sameSupportRef,
   type CaseDefinition,
   type CompiledCase,
   type FactRef,
@@ -38,8 +40,7 @@ export function includesSupport(
   candidate: SupportRef,
 ): boolean {
   return references.some(
-    (reference) =>
-      reference.kind === candidate.kind && reference.id === candidate.id,
+    (reference) => sameSupportRef(reference, candidate),
   );
 }
 
@@ -75,10 +76,7 @@ export function isSupportAcquired(
   state: InvestigationState,
   reference: SupportRef,
 ): boolean {
-  if (reference.kind === "contradiction") {
-    return state.identifiedContradictionIds.includes(reference.id);
-  }
-  return isFactAcquired(state, reference);
+  return hasAcquiredSupport(state, reference);
 }
 
 export function buildSupportCandidates(

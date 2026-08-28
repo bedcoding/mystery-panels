@@ -1,4 +1,5 @@
 import { conditionMet } from "./conditions.js";
+import { hasAcquiredSupport, sameSupportRef } from "./support.js";
 import type {
   AccusationResult,
   AccusationSubmission,
@@ -52,10 +53,6 @@ function addUnique<T>(items: readonly T[], item: T): T[] {
   return items.includes(item) ? [...items] : [...items, item];
 }
 
-function sameSupportRef(left: SupportRef, right: SupportRef): boolean {
-  return left.kind === right.kind && left.id === right.id;
-}
-
 function supportKey(reference: SupportRef): string {
   return `${reference.kind}:${reference.id}`;
 }
@@ -106,17 +103,6 @@ function findingsRevealedBy(
       ...eventContext(compiled, commandId),
       findingId: finding.id,
     }));
-}
-
-function hasFact(state: InvestigationState, reference: SupportRef): boolean {
-  switch (reference.kind) {
-    case "finding":
-      return state.learnedFindingIds.includes(reference.id);
-    case "statement":
-      return state.obtainedStatementIds.includes(reference.id);
-    case "contradiction":
-      return state.identifiedContradictionIds.includes(reference.id);
-  }
 }
 
 function allContradictionSourcesAcquired(
@@ -250,7 +236,7 @@ function validateSubmission(
         reference,
       });
     }
-    if (!hasFact(state, reference)) {
+    if (!hasAcquiredSupport(state, reference)) {
       return fail("SUPPORT_NOT_ACQUIRED", "아직 확보하지 않은 근거입니다.", {
         reference,
       });

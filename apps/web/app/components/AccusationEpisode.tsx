@@ -2,11 +2,11 @@
 
 import type {
   AccusationOption,
-  AccusationSubmission,
   CompiledCase,
   InvestigationState,
   SupportRef,
 } from "@mystery-panels/domain";
+import type { AccusationDraft } from "../../lib/accusation-draft-storage";
 import {
   buildSupportCandidates,
   includesSupport,
@@ -14,7 +14,6 @@ import {
 } from "../../lib/investigation-view-model";
 import { investigationFactLabel } from "./investigation-fact-label";
 
-export type AccusationDraft = Omit<AccusationSubmission, "supportRefs">;
 export type AccusationField = keyof AccusationDraft;
 
 export interface AccusationEpisodeProps {
@@ -43,6 +42,7 @@ export function AccusationEpisode({
     .filter((person) => person.role === "suspect")
     .map((person) => ({ id: person.id, label: person.name }));
   const supportCandidates = buildSupportCandidates(state);
+  const readOnly = state.status !== "investigating";
   const canSubmit = Boolean(
     accusation.suspectId &&
       accusation.methodId &&
@@ -55,7 +55,7 @@ export function AccusationEpisode({
     field: AccusationField,
     options: AccusationOption[],
   ) => (
-    <fieldset className="form-group">
+    <fieldset className="form-group" disabled={readOnly}>
       <legend>{label}</legend>
       <div className="option-grid">
         {options.map((option, index) => (
@@ -133,7 +133,7 @@ export function AccusationEpisode({
                   type="button"
                   key={`${reference.kind}:${reference.id}`}
                   className={`proof-card ${selected ? "selected" : ""}`}
-                  disabled={!isSupportAcquired(state, reference)}
+                  disabled={readOnly || !isSupportAcquired(state, reference)}
                   onClick={() => onToggleSupport(reference)}
                 >
                   <span>

@@ -1,4 +1,5 @@
 export { conditionMet } from "./conditions.js";
+export { hasAcquiredSupport, sameSupportRef } from "./support.js";
 export {
   createInitialState,
   decide,

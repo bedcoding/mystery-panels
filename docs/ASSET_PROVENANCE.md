@@ -6,6 +6,7 @@
 | --- | --- |
 | `lead-detective-neutral.png` | 주인공 탐정 기본 포즈 |
 | `lead-detective-observing.png` | 주인공 탐정 조사 포즈 |
+| `lead-detective-thinking.png` | 주인공 탐정 고민 포즈 |
 | `lead-detective-listening.png` | 주인공 탐정 심문 포즈 |
 | `lead-detective-reaction.png` | 주인공 탐정 반응 포즈 |
 | `assistant-neutral.png` | 조수 기본 포즈 |

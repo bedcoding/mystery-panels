@@ -91,10 +91,10 @@ export function SceneEpisode({
         </div>
         <Image
           className="scene-detective"
-          src="/characters/lead-detective-observing.png"
-          alt="현장을 살피는 탐정"
+          src="/characters/lead-detective-thinking.png"
+          alt="턱에 손을 얹고 고민하는 탐정"
           width={320}
-          height={320}
+          height={372}
           loading="eager"
         />
         <div className="speech-bubble scene-bubble">

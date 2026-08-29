@@ -6,12 +6,14 @@ import {
   type InvestigationState,
 } from "@mystery-panels/domain";
 import { buildInterviewTopicViewModels } from "../../lib/investigation-view-model";
+import type { CaseVisualSet } from "../../lib/case-visuals";
 import { InvestigationGlyph } from "./InvestigationGlyph";
 
 export interface InterviewEpisodeProps {
   compiledCase: CompiledCase;
   state: InvestigationState;
   selectedPersonId: string;
+  visuals?: CaseVisualSet | undefined;
   onSelectPerson: (personId: string) => void;
   onOpenBoard: () => void;
   onAskQuestion: (
@@ -25,6 +27,7 @@ export function InterviewEpisode({
   compiledCase,
   state,
   selectedPersonId,
+  visuals,
   onSelectPerson,
   onOpenBoard,
   onAskQuestion,
@@ -41,6 +44,7 @@ export function InterviewEpisode({
     .map((id) => compiledCase.indexes.statements.get(id))
     .filter((statement) => statement?.personId === selectedPersonId);
   const latestStatement = statements.at(-1);
+  const selectedPersonVisual = visuals?.suspects[selectedPersonId];
 
   return (
     <section className="webtoon-stage interview-episode">
@@ -66,6 +70,7 @@ export function InterviewEpisode({
         <aside className="person-list panel">
           <p className="panel-label">조사 대상</p>
           {suspects.map((person, index) => {
+            const personVisual = visuals?.suspects[person.id];
             const count = state.obtainedStatementIds.filter(
               (id) => compiledCase.indexes.statements.get(id)?.personId === person.id,
             ).length;
@@ -74,9 +79,24 @@ export function InterviewEpisode({
                 type="button"
                 key={person.id}
                 className={`person-card ${selectedPersonId === person.id ? "active" : ""}`}
+                aria-pressed={selectedPersonId === person.id}
                 onClick={() => onSelectPerson(person.id)}
               >
-                <span className="portrait-placeholder">{person.name.slice(0, 1)}</span>
+                <span
+                  className={`portrait-placeholder ${personVisual ? "with-person-visual" : ""}`}
+                >
+                  {personVisual ? (
+                    <Image
+                      className="person-portrait"
+                      src={personVisual.src}
+                      alt=""
+                      fill
+                      sizes="44px"
+                    />
+                  ) : (
+                    person.name.slice(0, 1)
+                  )}
+                </span>
                 <span>
                   <small>용의자 0{index + 1}</small>
                   <strong>{person.name}</strong>
@@ -90,10 +110,24 @@ export function InterviewEpisode({
         <div className="interview-room panel comic-interview-room">
           <div className="toon-panel interrogation-cut">
             <div
-              className="suspect-figure"
-              aria-label={`${selectedPerson?.name ?? "용의자"} 실루엣`}
+              className={`suspect-figure ${selectedPersonVisual ? "with-person-visual" : ""}`}
+              role="img"
+              aria-label={
+                selectedPersonVisual?.alt ??
+                `${selectedPerson?.name ?? "용의자"} 실루엣`
+              }
             >
-              <span>{selectedPerson?.name.slice(0, 1)}</span>
+              {selectedPersonVisual ? (
+                <Image
+                  className="suspect-portrait"
+                  src={selectedPersonVisual.src}
+                  alt=""
+                  fill
+                  sizes="(max-width: 620px) 130px, 156px"
+                />
+              ) : (
+                <span>{selectedPerson?.name.slice(0, 1)}</span>
+              )}
             </div>
             <div className="suspect-caption">
               <small>용의자, 진술 중</small>
@@ -105,7 +139,7 @@ export function InterviewEpisode({
             </div>
             <Image
               className="interview-detective"
-              src="/characters/lead-detective-interviewing.png"
+              src="/characters/lead-detective-listening.png"
               alt="진술을 듣는 탐정"
               width={320}
               height={320}

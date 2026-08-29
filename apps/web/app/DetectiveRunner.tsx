@@ -34,6 +34,7 @@ import {
   includesSupport,
   toggleSupportSelection,
 } from "../lib/investigation-view-model";
+import { CASE_VISUALS } from "../lib/case-visuals";
 import { BriefingEpisode } from "./components/BriefingEpisode";
 import {
   CaseResultDialog,
@@ -197,6 +198,7 @@ export default function DetectiveRunner({
   const [activeCaseId, setActiveCaseId] = useState(firstCaseId);
   const compiledCase = useMemo(() => resolveCase(activeCaseId), [activeCaseId]);
   const definition = compiledCase.definition;
+  const caseVisuals = CASE_VISUALS[activeCaseId];
   const isShowcase = activeCaseId === SHOWCASE_CASE_ID;
   const previewActive = previewMode && isShowcase;
   const activeLibraryEntry = caseLibrary.find((entry) => entry.id === activeCaseId);
@@ -596,6 +598,7 @@ export default function DetectiveRunner({
       episodeNumber={episodeNumber}
       activeCaseId={activeCaseId}
       cases={caseLibrary}
+      visuals={caseVisuals}
       onStart={() => {
         run(
           {
@@ -615,6 +618,7 @@ export default function DetectiveRunner({
       compiledCase={compiledCase}
       state={state}
       selectedLocationId={selectedLocationId}
+      visuals={caseVisuals}
       onSelectLocation={(locationId) => {
         setSelectedLocationId(locationId);
         if (state.visitedLocationIds.includes(locationId)) return;
@@ -651,6 +655,7 @@ export default function DetectiveRunner({
       compiledCase={compiledCase}
       state={state}
       selectedPersonId={selectedPersonId}
+      visuals={caseVisuals}
       onSelectPerson={setSelectedPersonId}
       onOpenBoard={() => changeView("board")}
       onAskQuestion={(personId, topicId, successMessage) =>
@@ -769,6 +774,7 @@ export default function DetectiveRunner({
       progress={progress}
       accusation={accusation}
       supportRefs={supportRefs}
+      visuals={caseVisuals}
       onSelectOption={selectAccusationOption}
       onToggleSupport={toggleSupport}
       onSubmit={() =>
@@ -912,6 +918,7 @@ export default function DetectiveRunner({
       {resultDialogOpen && state.accusationResult && (
         <CaseResultDialog
           result={state.accusationResult}
+          visual={caseVisuals?.solved}
           primaryLabel={
             previewActive ? "보고서 프리뷰로 돌아가기" : "사건 다시 시작"
           }

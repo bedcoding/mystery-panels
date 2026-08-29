@@ -1,11 +1,14 @@
 "use client";
 
+import Image from "next/image";
 import type { AccusationResult } from "@mystery-panels/domain";
 import type { MouseEventHandler } from "react";
+import type { CaseVisualAsset } from "../../lib/case-visuals";
 
 export interface CaseResultDialogProps {
   result: AccusationResult;
   primaryLabel: string;
+  visual?: CaseVisualAsset | undefined;
   onPrimaryClick: MouseEventHandler<HTMLButtonElement>;
   onDismiss: () => void;
 }
@@ -13,6 +16,7 @@ export interface CaseResultDialogProps {
 export function CaseResultDialog({
   result,
   primaryLabel,
+  visual,
   onPrimaryClick,
   onDismiss,
 }: CaseResultDialogProps) {
@@ -23,7 +27,21 @@ export function CaseResultDialog({
       aria-modal="true"
       aria-labelledby="result-title"
     >
-      <div className={`result-card ${result.solved ? "solved" : "failed"}`}>
+      <div
+        className={`result-card ${result.solved ? "solved" : "failed"} ${result.solved && visual ? "with-case-visual" : ""}`}
+      >
+        {result.solved && visual && (
+          <div className="case-result-art">
+            <Image
+              src={visual.src}
+              alt={visual.alt}
+              fill
+              sizes="(max-width: 680px) 100vw, 640px"
+              style={{ objectPosition: visual.objectPosition }}
+              priority
+            />
+          </div>
+        )}
         <p className="eyebrow">CASE CLOSED, 판정 완료</p>
         <div className="result-seal">{result.solved ? "✓" : "×"}</div>
         <h2 id="result-title">

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import type {
   AccusationOption,
   CompiledCase,
@@ -7,6 +8,7 @@ import type {
   SupportRef,
 } from "@mystery-panels/domain";
 import type { AccusationDraft } from "../../lib/accusation-draft-storage";
+import type { CaseVisualSet } from "../../lib/case-visuals";
 import {
   buildSupportCandidates,
   includesSupport,
@@ -22,6 +24,7 @@ export interface AccusationEpisodeProps {
   progress: number;
   accusation: AccusationDraft;
   supportRefs: SupportRef[];
+  visuals?: CaseVisualSet | undefined;
   onSelectOption: (field: AccusationField, optionId: string) => void;
   onToggleSupport: (reference: SupportRef) => void;
   onSubmit: () => void;
@@ -33,6 +36,7 @@ export function AccusationEpisode({
   progress,
   accusation,
   supportRefs,
+  visuals,
   onSelectOption,
   onToggleSupport,
   onSubmit,
@@ -58,18 +62,29 @@ export function AccusationEpisode({
     <fieldset className="form-group" disabled={readOnly}>
       <legend>{label}</legend>
       <div className="option-grid">
-        {options.map((option, index) => (
-          <button
-            type="button"
-            key={option.id}
-            className={`option-card ${accusation[field] === option.id ? "selected" : ""}`}
-            onClick={() => onSelectOption(field, option.id)}
-          >
-            <span>{String.fromCharCode(65 + index)}</span>
-            <strong>{option.label}</strong>
-            <i>{accusation[field] === option.id ? "✓" : ""}</i>
-          </button>
-        ))}
+        {options.map((option, index) => {
+          const portrait =
+            field === "suspectId" ? visuals?.suspects[option.id] : undefined;
+          return (
+            <button
+              type="button"
+              key={option.id}
+              className={`option-card ${portrait ? "with-person-visual" : ""} ${accusation[field] === option.id ? "selected" : ""}`}
+              aria-pressed={accusation[field] === option.id}
+              onClick={() => onSelectOption(field, option.id)}
+            >
+              {portrait ? (
+                <span className="option-portrait">
+                  <Image src={portrait.src} alt="" fill sizes="52px" />
+                </span>
+              ) : (
+                <span>{String.fromCharCode(65 + index)}</span>
+              )}
+              <strong>{option.label}</strong>
+              <i>{accusation[field] === option.id ? "✓" : ""}</i>
+            </button>
+          );
+        })}
       </div>
     </fieldset>
   );

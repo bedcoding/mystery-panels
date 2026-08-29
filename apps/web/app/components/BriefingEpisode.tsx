@@ -2,12 +2,14 @@
 
 import Image from "next/image";
 import type { CaseDefinition, CaseLibraryEntry } from "@mystery-panels/domain";
+import type { CaseVisualSet } from "../../lib/case-visuals";
 
 export interface BriefingEpisodeProps {
   definition: CaseDefinition;
   episodeNumber: string;
   activeCaseId: string;
   cases: readonly CaseLibraryEntry[];
+  visuals?: CaseVisualSet | undefined;
   onStart: () => void;
   onOpenCase: (caseId: string) => void;
 }
@@ -17,9 +19,13 @@ export function BriefingEpisode({
   episodeNumber,
   activeCaseId,
   cases,
+  visuals,
   onStart,
   onOpenCase,
 }: BriefingEpisodeProps) {
+  const entryLocationVisual =
+    visuals?.locations[definition.entryLocationIds[0] ?? ""];
+
   return (
     <section className="webtoon-stage briefing-episode" aria-labelledby="briefing-title">
       <div className="episode-heading">
@@ -34,21 +40,36 @@ export function BriefingEpisode({
         </p>
       </div>
 
-      <div className="toon-panel opening-panel">
+      <div
+        className={`toon-panel opening-panel ${visuals ? "with-case-visual" : ""}`}
+      >
+        {visuals && (
+          <Image
+            className="case-briefing-art"
+            src={visuals.briefing.src}
+            alt={visuals.briefing.alt}
+            fill
+            sizes="(max-width: 860px) 100vw, 68vw"
+            style={{ objectPosition: visuals.briefing.objectPosition }}
+            priority
+          />
+        )}
         <div className="halftone" aria-hidden="true" />
         <div className="opening-copy">
           <span className="chapter-slug">합성 허구 사건 파일</span>
           <h1 id="briefing-title">{definition.meta.title}</h1>
           <p>{definition.meta.summary}</p>
         </div>
-        <Image
-          className="opening-duo"
-          src="/characters/detective-duo-front.png"
-          alt="사건 현장에 도착한 탐정과 조수"
-          width={640}
-          height={360}
-          priority
-        />
+        {!visuals && (
+          <Image
+            className="opening-duo"
+            src="/characters/detective-duo-front.png"
+            alt="사건 현장에 도착한 탐정과 조수"
+            width={640}
+            height={360}
+            priority
+          />
+        )}
         <div className="speech-bubble opening-bubble">
           <strong>탐정</strong>
           <p>
@@ -84,16 +105,33 @@ export function BriefingEpisode({
             </span>
           </div>
         </div>
-        <div className="record-room-art" aria-label="잠긴 기록실 재구성도">
-          <span className="shelf shelf-one" />
-          <span className="shelf shelf-two" />
-          <span className="crime-door" />
-          <span className="crime-table" />
-          <span className="evidence-marker marker-one">A</span>
-          <span className="evidence-marker marker-two">B</span>
-          <span className="police-tape">
-            DO NOT CROSS, CASE {episodeNumber}, DO NOT CROSS
-          </span>
+        <div
+          className={`record-room-art ${entryLocationVisual ? "with-case-visual" : ""}`}
+          role="img"
+          aria-label={entryLocationVisual?.alt ?? "잠긴 기록실 재구성도"}
+        >
+          {entryLocationVisual ? (
+            <Image
+              className="case-location-preview"
+              src={entryLocationVisual.src}
+              alt=""
+              fill
+              sizes="(max-width: 860px) 100vw, 32vw"
+              style={{ objectPosition: entryLocationVisual.objectPosition }}
+            />
+          ) : (
+            <>
+              <span className="shelf shelf-one" />
+              <span className="shelf shelf-two" />
+              <span className="crime-door" />
+              <span className="crime-table" />
+              <span className="evidence-marker marker-one">A</span>
+              <span className="evidence-marker marker-two">B</span>
+              <span className="police-tape">
+                DO NOT CROSS, CASE {episodeNumber}, DO NOT CROSS
+              </span>
+            </>
+          )}
         </div>
         <span className="panel-number light">02</span>
       </div>

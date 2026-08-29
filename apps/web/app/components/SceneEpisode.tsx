@@ -6,12 +6,14 @@ import {
   type CompiledCase,
   type InvestigationState,
 } from "@mystery-panels/domain";
+import type { CaseVisualSet } from "../../lib/case-visuals";
 import { InvestigationGlyph } from "./InvestigationGlyph";
 
 export interface SceneEpisodeProps {
   compiledCase: CompiledCase;
   state: InvestigationState;
   selectedLocationId: string;
+  visuals?: CaseVisualSet | undefined;
   onSelectLocation: (locationId: string) => void;
   onOpenInterview: () => void;
   onPerformAction: (actionId: string, actionLabel: string) => void;
@@ -23,6 +25,7 @@ export function SceneEpisode({
   compiledCase,
   state,
   selectedLocationId,
+  visuals,
   onSelectLocation,
   onOpenInterview,
   onPerformAction,
@@ -31,6 +34,7 @@ export function SceneEpisode({
 }: SceneEpisodeProps) {
   const definition = compiledCase.definition;
   const selectedLocation = compiledCase.indexes.locations.get(selectedLocationId);
+  const locationVisual = visuals?.locations[selectedLocationId];
   const actions = definition.actions.filter(
     (action) => action.locationId === selectedLocationId,
   );
@@ -56,18 +60,38 @@ export function SceneEpisode({
         </div>
       </header>
 
-      <div className="toon-panel scene-opening-panel">
-        <div className="scene-reconstruction" aria-label="기록실 현장 재구성 컷">
-          <span className="scene-window" />
-          <span className="scene-shelf left" />
-          <span className="scene-shelf right" />
-          <span className="scene-table" />
-          <span className="evidence-marker scene-a">A</span>
-          <span className="evidence-marker scene-b">B</span>
+      <div
+        className={`toon-panel scene-opening-panel ${locationVisual ? "with-case-visual" : ""}`}
+      >
+        <div
+          className={`scene-reconstruction ${locationVisual ? "with-case-visual" : ""}`}
+          role="img"
+          aria-label={locationVisual?.alt ?? "기록실 현장 재구성 컷"}
+        >
+          {locationVisual ? (
+            <Image
+              className="scene-location-art"
+              src={locationVisual.src}
+              alt=""
+              fill
+              sizes="(max-width: 860px) 100vw, 80vw"
+              style={{ objectPosition: locationVisual.objectPosition }}
+              loading="eager"
+            />
+          ) : (
+            <>
+              <span className="scene-window" />
+              <span className="scene-shelf left" />
+              <span className="scene-shelf right" />
+              <span className="scene-table" />
+              <span className="evidence-marker scene-a">A</span>
+              <span className="evidence-marker scene-b">B</span>
+            </>
+          )}
         </div>
         <Image
           className="scene-detective"
-          src="/characters/lead-detective-thinking.png"
+          src="/characters/lead-detective-observing.png"
           alt="현장을 살피는 탐정"
           width={320}
           height={320}

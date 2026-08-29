@@ -4921,6 +4921,7 @@
     width: 205px;
     height: 210px;
     object-fit: contain;
+    object-position: right bottom;
     filter: drop-shadow(7px 8px 0 rgba(0, 0, 0, 0.34));
   }
 
@@ -5183,6 +5184,7 @@
     width: 182px;
     height: 205px;
     object-fit: contain;
+    object-position: right bottom;
     filter: drop-shadow(7px 8px 0 rgba(0, 0, 0, 0.25));
   }
 
@@ -5474,6 +5476,185 @@
       right: 0;
       bottom: 0;
       width: 155px;
+      height: 180px;
+    }
+  }
+}
+
+@layer webtoon {
+  .case-briefing-art,
+  .case-location-preview,
+  .scene-location-art,
+  .case-result-art img {
+    object-fit: cover;
+  }
+
+  .opening-panel.with-case-visual {
+    isolation: isolate;
+    background: var(--comic-ink);
+  }
+
+  .opening-panel.with-case-visual::before {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    background:
+      linear-gradient(90deg, rgba(14, 14, 14, 0.96) 0 32%, rgba(14, 14, 14, 0.74) 52%, transparent 78%),
+      linear-gradient(0deg, rgba(14, 14, 14, 0.38), transparent 45%);
+    content: "";
+    pointer-events: none;
+  }
+
+  .opening-panel.with-case-visual::after {
+    display: none;
+  }
+
+  .case-briefing-art {
+    z-index: 0;
+  }
+
+  .opening-panel.with-case-visual .halftone {
+    z-index: 1;
+    opacity: 0.1;
+  }
+
+  .record-room-art.with-case-visual {
+    isolation: isolate;
+    height: 164px;
+    background: #171717;
+  }
+
+  .record-room-art.with-case-visual::after {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    background: linear-gradient(0deg, rgba(12, 12, 12, 0.18), transparent 55%);
+    content: "";
+    pointer-events: none;
+  }
+
+  .case-location-preview {
+    z-index: 0;
+  }
+
+  .scene-opening-panel.with-case-visual {
+    height: 280px;
+  }
+
+  .scene-reconstruction.with-case-visual {
+    isolation: isolate;
+    background: #171717;
+  }
+
+  .scene-reconstruction.with-case-visual::after {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    background:
+      linear-gradient(90deg, rgba(14, 14, 14, 0.2), transparent 38%, rgba(14, 14, 14, 0.74) 100%),
+      linear-gradient(0deg, rgba(14, 14, 14, 0.2), transparent 55%);
+    content: "";
+    pointer-events: none;
+  }
+
+  .scene-location-art {
+    z-index: 0;
+  }
+
+  .portrait-placeholder.with-person-visual {
+    position: relative;
+    overflow: hidden;
+    border-width: 2px;
+    background: var(--comic-white);
+  }
+
+  .person-portrait {
+    object-fit: cover;
+    object-position: center 8%;
+  }
+
+  .suspect-figure.with-person-visual {
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .suspect-figure.with-person-visual::before {
+    display: none;
+  }
+
+  .suspect-portrait {
+    object-fit: contain;
+    object-position: center bottom;
+    filter: drop-shadow(7px 8px 0 rgba(0, 0, 0, 0.24));
+    transform: scale(1.08);
+    transform-origin: center bottom;
+  }
+
+  .option-card.with-person-visual {
+    min-height: 78px;
+    grid-template-columns: 52px minmax(0, 1fr) 14px;
+  }
+
+  .option-card > .option-portrait {
+    position: relative;
+    display: block;
+    width: 52px;
+    height: 58px;
+    overflow: hidden;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .option-portrait img {
+    object-fit: contain;
+    object-position: center bottom;
+  }
+
+  .result-card.with-case-visual {
+    --result-card-padding: clamp(32px, 5vw, 58px);
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
+  }
+
+  .case-result-art {
+    position: relative;
+    height: 210px;
+    margin:
+      calc(0px - var(--result-card-padding))
+      calc(0px - var(--result-card-padding))
+      26px;
+    overflow: hidden;
+    border-bottom: 4px solid var(--comic-ink);
+    background: var(--comic-ink);
+  }
+
+  @media (max-width: 620px) {
+    .opening-panel.with-case-visual::before {
+      background:
+        linear-gradient(180deg, rgba(14, 14, 14, 0.94) 0 38%, rgba(14, 14, 14, 0.48) 66%, rgba(14, 14, 14, 0.18) 100%),
+        linear-gradient(90deg, rgba(14, 14, 14, 0.55), transparent 85%);
+    }
+
+    .opening-panel.with-case-visual .case-briefing-art {
+      object-position: 63% center !important;
+    }
+
+    .scene-opening-panel.with-case-visual {
+      height: 330px;
+    }
+
+    .scene-reconstruction.with-case-visual::after {
+      background:
+        linear-gradient(180deg, rgba(14, 14, 14, 0.32), transparent 42%, rgba(14, 14, 14, 0.32)),
+        linear-gradient(90deg, transparent 42%, rgba(14, 14, 14, 0.66) 100%);
+    }
+
+    .case-result-art {
+      height: 160px;
     }
   }
 }
